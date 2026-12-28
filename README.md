@@ -166,8 +166,7 @@ Get-FileHash .\PinCapture-Setup-0.10.3.exe -Algorithm SHA256
 
 ## 기여 / 운영
 
-- 저장소를 관리·수정하는 사람과 AI 에이전트가 지켜야 할 규칙(바꾸면 안 되는 값, 빌드·배포 순서, 금지 사항)은 [AGENTS.md](AGENTS.md)에 있습니다.
-- 앞으로 할 일은 [docs/ROADMAP.md](docs/ROADMAP.md), 버전별 변경 내용은 [CHANGELOG.md](CHANGELOG.md)에 있습니다. 라이선스는 All rights reserved, 저장소는 ChamomileGrey/PinCapture, 후원은 https://ko-fi.com/chamomilegrey 입니다.
+- 버전별 변경 내용은 [CHANGELOG.md](CHANGELOG.md)에 있습니다. 라이선스는 All rights reserved, 저장소는 ChamomileGrey/PinCapture, 후원은 https://ko-fi.com/chamomilegrey 입니다.
 - 변경을 올리기 전에 `py -3.13 -m pytest -q`가 통과하는지 확인해 주세요.
 - 화면 UI 문구는 한국어 해요체로 맞추는 중입니다.
 
