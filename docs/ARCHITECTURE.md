@@ -83,7 +83,7 @@ flowchart LR
 | `CONFIG_DIR`, `CONFIG_PATH` | `~/.pincapture/`, `~/.pincapture/config.json` |
 | `_default_save_dir()` | `QStandardPaths` 사진 폴더 + `PinCapture` (없으면 홈) |
 | `DEFAULTS` | 모든 설정 키와 기본값 (아래 표) |
-| `load_config()` | `DEFAULTS` 깊은 복사 위에 파일 값을 덮어씀. `hotkeys` 는 키별로 병합. 모르는 키도 보존. 읽기 실패 시 기본값. `save_dir` 가 비면 `_default_save_dir()` |
+| `load_config()` | `DEFAULTS` 깊은 복사 위에 파일 값을 덮어씀. `hotkeys` 는 키별로 병합. 모르는 키도 보존. 읽기 실패 시 기본값. `save_dir` 가 비면 `_default_save_dir()`. `filename_prefix` 는 `clean_prefix` 로 Windows 파일 이름에 못 쓰는 글자를 `_` 로 바꾼다 (설정 창도 치는 대로 바꾼다) |
 | `save_config(cfg)` | UTF-8, `ensure_ascii=False`, 들여쓰기 2. 실패는 로그만 |
 
 `DEFAULTS` 키:
@@ -179,6 +179,8 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 ---
 
 ## 7. 보관함: `HistoryEntry` / `PreviewPane`
+
+`write_image(img, path, quality)` — 사용자가 저장하는 그림은 모두 이것으로 쓴다(최근 핀의 임시 PNG 는 `RecentPinStore` 가 따로 쓴다). 저장했으면 빈 문자열, 못 했으면 사람에게 보여 줄 이유(대부분 Windows 의 오류 문장)를 돌려주고, 쓰다 만 파일은 지운다. `QImage.save(경로)` 는 마지막 부분을 쓰지 못해도 `True` 를 돌려줘서, 디스크가 꽉 차면 빈 파일을 두고 성공이라고 한다.
 
 `HistoryEntry(image=None, path=None, ts=None)` — 캡처 1건.
 - 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 새 캡처는 저장했어도 `image` 를 함께 가짐, 저장 폴더에서 읽어 온 항목은 `path` 만.
@@ -325,13 +327,13 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 3. 핀 여부 `pin or pin_after_capture`, 저장 여부(위 표) → `_save_image` → `clipboard` 면 복사 → 핀이면 `_make_pin(img, gpos)`.
 4. `HistoryEntry(image=img, path=path)` 를 `history` 맨 앞에 넣고 `add_entry` → `_trim_history()` (최대 150).
 5. 일반 캡처이고 `show_viewer_after_capture` 면 `_bring_to_front()`, 아니면 이전 표시 상태 복구.
-6. `_notify(path)` (트레이 알림). `PINCAP_TEST_AUTOEXIT` 면 `SAVED:<경로>` 출력 후 종료.
+6. 저장에 실패했으면 `_show_notice` 로 이유와 "보관함에는 있지만 핀캡처를 끄면 사라져요"를 알린다 (`notify` 와 상관없이). 아니면 `_notify(path)` (트레이 알림). `PINCAP_TEST_AUTOEXIT` 면 `SAVED:<경로>` 출력 후 종료.
 
 `_try_capture(step, ...)` / `_abort_capture()`: 화면을 찍거나 결과를 처리하다 예외가 나면 로그에 남기고, 상태(`_session`, `_capturing`)를 풀고, 남은 오버레이를 닫고, 숨긴 창을 되돌린 뒤 토스트로 알린다. 오버레이에서 결과가 나올 때(`finished`)도 `_try_capture` 를 거친다. 스포이트·자(`_run_inspect`)도 실패하면 `_abort_capture()` 를 쓴다.
 
 `_capture_blocked()`: 로그 기록, 트레이 경고 알림, 비모달·항상-위 `QMessageBox` (`_blocked_box`, 한 번 만들어 재사용)로 원인과 해결 순서(문서 뷰어 닫기 → 그 사이트 브라우저 창 닫기 → 재부팅·제거) 안내. "다시 시작" 버튼은 일부러 없음 — 주입기가 도는 동안 핀캡처를 다시 켜도 수 초 안에 다시 주입된다 (2026-10-26 실사례).
 
-그 밖: `_own_hwnds()` (자기 창 HWND 집합), `_save_image(img)` (폴더 생성, 같은 이름이면 `_1`, `_2`…, JPG 는 RGB32 로 변환), `_make_pin(img, gpos)` (`gpos` 가 없으면 모니터 가운데), `_notify(path)`.
+그 밖: `_own_hwnds()` (자기 창 HWND 집합), `_save_image(img)` (폴더 생성, 같은 이름이면 `_1`, `_2`…, JPG 는 RGB32 로 변환. `(경로, 못 저장한 이유)` 가운데 하나만 채워 돌려줌), `_make_pin(img, gpos)` (`gpos` 가 없으면 모니터 가운데), `_notify(path)`.
 
 ### 12.6 보관함과 다중 선택
 
@@ -345,7 +347,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_select_only(row)` | 그 행만 선택하고 현재 항목으로 (다중 선택 모드에서 `setCurrentRow` 가 기존 선택을 안 지우는 문제 대응) |
 | `_current_entry()` / `_selected_rows()` / `_selected_entries()` | 현재 항목 / 선택 행(없으면 현재 행) / 선택 항목 |
 | `_on_row_changed(row)` / `_refresh_info()` | 미리보기 갱신 / 아래 정보 줄·제거 버튼 개수 |
-| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `~/.pincapture/clipboard/` 에 임시 PNG (매번 비우고 다시 씀) |
+| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `~/.pincapture/clipboard/` 에 임시 PNG (매번 비우고 다시 씀). 복사하지 못한 것이 있으면 몇 개인지 알린다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |
 | `_pin_selected()` | 모두 핀, 32px 씩 계단식 배치 |
 | `_open_folder()` | 저장 폴더 열기 (없으면 생성) |
