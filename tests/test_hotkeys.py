@@ -560,6 +560,8 @@ def test_capture_screen_takes_the_keyboard_from_another_program(pc, other_progra
     such right, and without the keyboard Esc would not close the capture screen."""
     user32 = ctypes.WinDLL("user32")
     monkeypatch.setattr(pc.QGuiApplication, "platformName", lambda: "windows")
+    # The first step has to be enough. The second one waits for the program in front, which may be hanging.
+    monkeypatch.setattr(ctypes.windll.user32, "AttachThreadInput", lambda *_args: 0)
     host = pc._HotkeyWindow(print)                                   # registers the window class
     ours = pc._hotkey_api.CreateWindowExW(0, host.CLASS_NAME, None, 0x90000000, 500, 100, 200, 150,
                                           None, None, None, None)
