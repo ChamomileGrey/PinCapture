@@ -1100,6 +1100,12 @@ class SelectionOverlay(QWidget):
         gpos = sel.topLeft() + self._screen.geometry().topLeft()
         self.selected.emit(img, gpos)
 
+    def closeEvent(self, e):
+        """Alt+F4 로 닫아도 취소다. 알리지 않으면 캡처가 안 끝난 것으로 남아 다음 캡처가 막힌다.
+        (세션이 스스로 닫을 때는 _cleanup 이 시그널을 먼저 막는다)"""
+        self.canceled.emit()
+        super().closeEvent(e)
+
     # --- 그리기 ---
     def paintEvent(self, e):
         p = QPainter(self)
@@ -1178,6 +1184,8 @@ class RegionCaptureSession(QObject):
 
     def _open_overlays(self):
         screens = QGuiApplication.screens()
+        if not screens:
+            raise RuntimeError("모니터를 찾지 못함")
         frozens = [grab_screen_raw(s) for s in screens]
         if screens_capture_blocked(frozens):
             # 검은 화면을 모니터 전체에 띄우면 '화면이 꺼진 것처럼' 보이므로 띄우지 않고 알린다
@@ -1374,6 +1382,11 @@ class InspectOverlay(QWidget):
         self._mouse = e.position().toPoint()
         self._shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self.update()
+
+    def closeEvent(self, e):
+        """Alt+F4 로 닫아도 취소다 (SelectionOverlay.closeEvent 와 같은 이유)."""
+        self.canceled.emit()
+        super().closeEvent(e)
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -6371,7 +6384,6 @@ class MainToolbar(QWidget):
         QTimer.singleShot(delay, lambda m=mode: self._run_inspect(m))
 
     def _run_inspect(self, mode: str):
-        session = None
         try:
             session = ScreenInspectSession(mode)
             self._session = session
@@ -6380,18 +6392,7 @@ class MainToolbar(QWidget):
             session.start()
         except Exception as exc:
             _log_exc("inspect", exc, "스포이트·자")
-            if session is not None:
-                try:
-                    session._cleanup()
-                except Exception:
-                    pass
-            self._session = None
-            self._capturing = False
-            if self._was_visible:
-                try:
-                    self.show()
-                except Exception:
-                    pass
+            self._abort_capture()
             self._show_notice("화면을 멈추지 못했어요.")
 
     def _finish_inspect(self, result):
@@ -6492,20 +6493,38 @@ class MainToolbar(QWidget):
             self.hide()   # 이 창이 캡처에 찍히지 않게
             delay = 220
         if mode == "region":
-            QTimer.singleShot(delay, lambda: self._run_region(pin=False))
+            QTimer.singleShot(delay, lambda: self._try_capture(self._run_region, pin=False))
         elif mode == "pin":
-            QTimer.singleShot(delay, lambda: self._run_region(pin=True))
+            QTimer.singleShot(delay, lambda: self._try_capture(self._run_region, pin=True))
         elif mode == "window":
-            QTimer.singleShot(max(delay, 150), self._run_window)
+            QTimer.singleShot(max(delay, 150), lambda: self._try_capture(self._run_window))
         elif mode == "full":
-            QTimer.singleShot(delay, self._run_full)
+            QTimer.singleShot(delay, lambda: self._try_capture(self._run_full))
         else:
             self._capturing = False
+
+    def _try_capture(self, step, *args, **kwargs):
+        """캡처의 한 단계를 실행한다. 실패하면 정리하고 알려서, 다음 캡처가 막히지 않게 한다."""
+        try:
+            step(*args, **kwargs)
+        except Exception as exc:
+            _log_exc("capture", exc, step.__name__)
+            self._abort_capture()
+            self._show_notice("캡처를 끝내지 못했어요. 다시 해 주세요.")
+
+    def _abort_capture(self):
+        """실패한 캡처를 끝낸다: 상태를 풀고, 남은 정지 화면을 닫고, 숨긴 창을 되돌린다."""
+        session, self._session = self._session, None
+        self._capturing = False
+        if session is not None:
+            session._cleanup()
+        if self._was_visible:
+            self.show()
 
     def _run_region(self, pin: bool):
         self._session = RegionCaptureSession()
         self._session.finished.connect(
-            lambda img, gpos, pin=pin: self._finish(img, gpos, pin=pin))
+            lambda img, gpos, pin=pin: self._try_capture(self._finish, img, gpos, pin=pin))
         self._session.blocked.connect(self._capture_blocked)
         self._session.start()
 
