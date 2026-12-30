@@ -183,7 +183,7 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 `write_image(img, path, quality)` — 사용자가 저장하는 그림은 모두 이것으로 쓴다(최근 핀의 임시 PNG 는 `RecentPinStore` 가 따로 쓴다). 저장했으면 빈 문자열, 못 했으면 사람에게 보여 줄 이유(대부분 Windows 의 오류 문장)를 돌려주고, 쓰다 만 파일은 지운다. `QImage.save(경로)` 는 마지막 부분을 쓰지 못해도 `True` 를 돌려줘서, 디스크가 꽉 차면 빈 파일을 두고 성공이라고 한다.
 
 `HistoryEntry(image=None, path=None, ts=None)` — 캡처 1건.
-- 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 새 캡처는 저장했어도 `image` 를 함께 가짐, 저장 폴더에서 읽어 온 항목은 `path` 만.
+- 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 방금 찍은 캡처는 저장했어도 `image` 를 함께 가지고, 다음 캡처 때 `_release_saved_images()` 가 놓아준다(화면의 핀과 같이 쓰는 원본과 파일이 없어진 것은 빼고). 저장 폴더에서 읽어 온 항목은 `path` 만.
 - `full_image()`: 메모리 이미지 또는 파일을 매번 읽음.
 - `thumbnail()`: 폭 `THUMB_W`(168) 썸네일을 한 번만 만들어 캐시. 파일은 `QImageReader.setScaledSize` 로 작게 읽음.
 - `label()`: 오늘이면 `HH:MM:SS`, 아니면 `MM/DD HH:MM` + 크기.
@@ -557,7 +557,8 @@ sequenceDiagram
 
 ## 22. 알아 두면 좋은 동작
 
-- 새 캡처는 파일로 저장했어도 원본 `QImage` 를 메모리에 계속 쥔다 (`_finish` 의 `HistoryEntry(image=img, …)`). 큰 모니터에서 캡처를 많이 하면 최대 150장까지 메모리에 남는다.
+- 저장하지 않은 캡처(자동 저장을 끈 경우, 기본 설정의 핀 캡처, 저장에 실패한 것)는 원본 `QImage` 를 메모리에 계속 쥔다. 다른 곳에 없기 때문이다. 큰 모니터에서 그런 캡처를 많이 하면 최대 150장까지 메모리에 남는다 (4K 한 장이 33MB).
+- JPG 로 저장하면 예전 캡처를 보관함에서 복사하거나 핀으로 띄울 때 파일의 화질 그대로다. 방금 찍은 것만 원본이다.
 - 창 캡처의 폴백(`PrintWindow` 실패 시)은 `screen_under_cursor()` 모니터에서 잘라낸다. 대상 창이 다른 모니터에 있으면 잘못 잘릴 수 있음.
 - 창 캡처에서 대상 창을 못 찾으면 `_finish(None, …)` 로 조용히 취소된다 (안내 없음).
 - 창 캡처는 "활성 창" 기준. 핀캡처 버튼으로 찍으면 `_track_foreground` 가 기억한 직전 외부 창이 대상.

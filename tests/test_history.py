@@ -69,6 +69,50 @@ def test_multi_select_actions(pc, toolbar, tmp_path, monkeypatch):
     assert toolbar._selected_rows() == [0]
 
 
+def test_saved_captures_do_not_stay_in_memory(toolbar):
+    """One 4K screen takes 33 MB, and the library holds up to 150 captures."""
+    for color in ("red", "green", "blue"):
+        toolbar._finish(_img(300, 200, color), None, False)
+    assert [e._image is not None for e in toolbar.history] == [True, False, False]
+    toolbar._select_only(2)
+    assert toolbar._cur_img.pixelColor(5, 5) == QColor("red")        # read from its file
+
+
+def test_captures_that_are_nowhere_else_stay_in_memory(toolbar):
+    toolbar.cfg["autosave"] = False
+    toolbar._finish(_img(300, 200, "red"), None, False)
+    toolbar.cfg["autosave"] = True
+    toolbar._finish(_img(300, 200, "green"), None, False)
+    os.unlink(toolbar.history[0].path)
+    toolbar.cfg["filename_prefix"] = "next"                          # or it gets the name that is free again
+    toolbar._finish(_img(300, 200, "blue"), None, False)
+    assert [e.full_image().pixelColor(5, 5).name() for e in toolbar.history] == ["#0000ff", "#008000", "#ff0000"]
+
+
+def test_an_older_capture_still_finds_its_pin(toolbar):
+    """A JPG no longer has the same pixels as the pin."""
+    toolbar.cfg.update(file_format="jpg", pin_after_capture=True)
+    for color in ("red", "green", "blue"):
+        image = _img(300, 200, color)
+        for x in range(300):
+            image.setPixelColor(x, x % 200, QColor("white"))
+        toolbar._finish(image, None, False)
+    toolbar._select_only(2)
+    assert toolbar._pin_for_tool() is toolbar._pins[0]
+
+
+def test_a_capture_whose_file_is_gone(pc, toolbar):
+    for color in ("red", "green"):
+        toolbar._finish(_img(300, 200, color), None, False)
+    os.unlink(toolbar.history[1].path)
+    toolbar._select_only(1)
+    assert toolbar.preview._no_image == pc.PreviewPane.FILE_GONE
+    toolbar._select_only(0)
+    toolbar._remove_selected()
+    toolbar._remove_selected()
+    assert toolbar.preview._no_image == pc.PreviewPane.NO_CAPTURES
+
+
 def test_keyboard_shortcuts(pc, toolbar, tmp_path):
     _setup(pc, toolbar, tmp_path)
     L = toolbar.listw

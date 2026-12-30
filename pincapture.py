@@ -4656,14 +4656,19 @@ class HistoryEntry:
 
 class PreviewPane(QWidget):
     """보관함 메인 미리보기 (비율 유지, 100% 이상 확대 안 함)."""
+    NO_CAPTURES = "아직 캡처가 없어요\n위쪽 버튼이나 단축키로 화면을 찍어 보세요"
+    FILE_GONE = "이 캡처를 열 수 없어요\n파일을 옮겼거나 지웠는지 확인해 주세요"
 
     def __init__(self):
         super().__init__()
         self._pm = None
+        self._no_image = self.NO_CAPTURES
         self.setMinimumSize(320, 240)
 
-    def set_image(self, img: "QImage | None"):
+    def set_image(self, img: "QImage | None", no_image: str = NO_CAPTURES):
+        """no_image: 그림이 없을 때 대신 보여 줄 글."""
         self._pm = QPixmap.fromImage(img) if (img is not None and not img.isNull()) else None
+        self._no_image = no_image
         self.update()
 
     def paintEvent(self, e):
@@ -4671,8 +4676,7 @@ class PreviewPane(QWidget):
         p.fillRect(self.rect(), QColor("#2B303A"))
         if self._pm is None:
             p.setPen(QColor("#8A93A3"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                       "아직 캡처가 없어요\n위쪽 버튼이나 단축키로 화면을 찍어 보세요")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._no_image)
             p.end()
             return
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -6705,6 +6709,7 @@ class MainToolbar(QWidget):
         if do_pin:
             self._make_pin(img, gpos)
 
+        self._release_saved_images()
         # 보관함 기록: 방금 캡처가 맨 위(메인), 이전 캡처들이 우측 리스트
         entry = HistoryEntry(image=img, path=path)
         self.history.insert(0, entry)
@@ -6816,6 +6821,16 @@ class MainToolbar(QWidget):
         except Exception as e:
             print(f"[history] 기존 파일 스캔 실패: {e}")
 
+    def _release_saved_images(self):
+        """파일로 저장한 캡처의 원본을 메모리에서 놓아준다(4K 한 장이 33MB). 다시 고르면 파일에서 읽는다.
+
+        화면의 핀과 같이 쓰는 원본은 놓아도 메모리가 줄지 않아서 그대로 둔다. 그 핀을 찾는 데도 쓴다(_pin_matching).
+        """
+        pinned = {pin._img.cacheKey() for pin in self._pins}
+        for e in self.history:
+            if e._image is not None and e._image.cacheKey() not in pinned and e.path and Path(e.path).exists():
+                e._image = None
+
     def _trim_history(self, limit: int = 150):
         while len(self.history) > limit:
             self.history.pop()
@@ -6875,7 +6890,7 @@ class MainToolbar(QWidget):
     def _on_row_changed(self, row: int):
         e = self._current_entry()
         self._cur_img = e.full_image() if e else None
-        self.preview.set_image(self._cur_img)
+        self.preview.set_image(self._cur_img, PreviewPane.FILE_GONE if e else PreviewPane.NO_CAPTURES)
         self._refresh_info()
 
     def _refresh_info(self):
