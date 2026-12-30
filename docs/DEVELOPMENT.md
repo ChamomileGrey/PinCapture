@@ -59,7 +59,7 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 |---|---|
 | `~/.pincapture/config.json` | 설정. 시작할 때 읽은 직후 다시 저장하고, 설정 창에서 확인을 누를 때, `×`로 창을 트레이로 숨길 때, 종료·다시 시작할 때도 저장해요(Esc로 숨길 때는 저장하지 않아요). 키 목록은 `docs/ARCHITECTURE.md` 2절에 있어요 |
 | `~/.pincapture/pincapture.log` | 실행 기록. 시작할 때 512 KB를 넘었으면 `pincapture.log.old`로 바꿔요. `PINCAP_NO_LOG=1`이면 기록하지 않아요 |
-| `~/.pincapture/clipboard/` | 여러 캡처를 한꺼번에 복사할 때 만드는 임시 PNG. 다음 다중 복사 때 비우고, 종료해도 남아 있어요 |
+| `~/.pincapture/clipboard/` | 저장 안 된 캡처를 여러 개 한꺼번에 복사할 때 만드는 임시 PNG. 다음 다중 복사 때, 앱이 끝날 때, 켜질 때 비워요 |
 | `~/.pincapture/pincapture.ico` | 소스 실행판 바로가기와 작업 표시줄용 아이콘(처음 한 번만 만들어요). EXE는 EXE에 들어 있는 아이콘을 써요 |
 | 저장 폴더(기본 `사진\PinCapture`) | 캡처 이미지. 사진 폴더가 OneDrive로 옮겨진 PC에서는 그 안이에요. 기본값은 Windows Known Folder API의 사진 폴더라서 `USERPROFILE`을 바꿔도 따라가지 않아요. 홈을 격리해 실행할 때는 `config.json`에 `save_dir`도 따로 지정해요(`tests/_isolation.py`) |
 

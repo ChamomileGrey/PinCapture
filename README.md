@@ -95,8 +95,8 @@ Get-FileHash .\PinCapture-Setup-0.10.5.exe -Algorithm SHA256
 | 저장 폴더 (기본 `사진\PinCapture`) | 캡처 이미지 | 자동 저장이 켜져 있을 때(기본값) |
 | `~/.pincapture/config.json` | 설정 | 첫 실행부터 |
 | `~/.pincapture/pincapture.log` | 실행 기록: 시작 시각, 버전, 실행 파일 경로, 명령줄 인수, 오류. 512KB를 넘으면 `pincapture.log.old`로 바뀝니다. | 실행할 때마다 |
-| `~/.pincapture/clipboard/` | 여러 캡처를 한 번에 복사할 때 쓰는 임시 PNG | 여러 개 복사할 때 |
-| `%TEMP%\pincapture-recent-pins\` | 닫은 핀을 다시 열기 위한 임시 PNG(기본 최근 10개) | 핀을 닫을 때 |
+| `~/.pincapture/clipboard/` | 저장하지 않은 캡처를 여러 개 한 번에 복사할 때 쓰는 임시 PNG. 핀캡처를 끝내면 지웁니다. | 여러 개 복사할 때 |
+| `%TEMP%\pincapture-recent-pins\` | 닫은 핀을 다시 열기 위한 임시 PNG(기본 최근 10개). 다음에 켜도 열 수 있게, 끝낼 때 지우지 않습니다. | 핀을 닫을 때 |
 | `~/.pincapture/models/formula/` | 수식(LaTeX)용 ONNX와 토크나이저 | 수식 기능의 설치를 눌렀을 때 |
 | `~/.pincapture/math/` | 수식 실행 구성 요소(ONNX Runtime 등). 기본 설치 파일에는 없습니다. | 수식 기능의 설치를 눌렀을 때 |
 | `~/.pincapture/downloads/` | 수식 구성 요소를 받다가 남긴 임시 파일 | 설치를 취소했을 때. 다음에 이어서 받습니다. |

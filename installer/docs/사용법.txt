@@ -137,7 +137,8 @@
   · 핀캡처가 파일을 만드는 곳:
       저장 폴더                      캡처 이미지
       C:\Users\이름\.pincapture      config.json(설정), pincapture.log(실행 기록),
-                                     clipboard\ (여러 캡처를 한 번에 복사할 때 쓰는 임시 이미지)
+                                     clipboard\ (여러 캡처를 한 번에 복사할 때 쓰는 임시 이미지.
+                                     핀캡처를 끝내면 지워요)
   · 수식 기능을 설치하면 아래 폴더에 파일이 생겨요. 설정의 [수식 기능 제거]로 지울 수 있어요.
       C:\Users\이름\.pincapture\models\formula   수식 모델
       C:\Users\이름\.pincapture\math             수식 실행 구성 요소

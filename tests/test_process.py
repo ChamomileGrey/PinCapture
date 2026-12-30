@@ -1,6 +1,8 @@
 """Tests that need a separate process: quitting, CLI flags, the built-in --selftest."""
+import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -37,6 +39,35 @@ def test_quit_flag_without_running_instance(tmp_path):
     r = subprocess.run([sys.executable, str(APP), "--quit"], capture_output=True, text=True,
                        encoding="utf-8", env=_env(tmp_path), timeout=60)
     assert r.returncode == 0
+
+
+def test_temporary_copies_do_not_outlive_the_app(pc, tmp_path):
+    """Several captures that are not saved are copied as files. Those stayed on the disk after quitting."""
+    env = _env(tmp_path)
+    (tmp_path / ".pincapture" / "config.json").write_text(json.dumps(
+        {"save_dir": str(tmp_path), "hotkeys": dict.fromkeys(pc.DEFAULTS["hotkeys"], "")}), encoding="utf-8")
+    copy = tmp_path / ".pincapture" / "clipboard" / "copy.png"
+    copy.parent.mkdir()
+    copy.write_bytes(b"left behind by a crash")
+
+    def start(*flags):
+        return subprocess.Popen([sys.executable, str(APP), *flags], env=env, stdout=subprocess.DEVNULL)
+
+    app = start("--tray")
+    try:
+        deadline = time.monotonic() + 30
+        while copy.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not copy.exists()
+
+        copy.write_bytes(b"on the clipboard now")
+        assert start("--tray").wait(30) == 0                         # one is running already, so this one ends
+        assert copy.exists()
+        assert start("--quit").wait(30) == 0
+        assert app.wait(30) == 0
+        assert not copy.exists()
+    finally:
+        app.kill()
 
 
 def test_unknown_argument_does_not_crash(tmp_path):

@@ -350,7 +350,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_select_only(row)` | 그 행만 선택하고 현재 항목으로 (다중 선택 모드에서 `setCurrentRow` 가 기존 선택을 안 지우는 문제 대응) |
 | `_current_entry()` / `_selected_rows()` / `_selected_entries()` | 현재 항목 / 선택 행(없으면 현재 행) / 선택 항목 |
 | `_on_row_changed(row)` / `_refresh_info()` | 미리보기 갱신 / 아래 정보 줄·제거 버튼 개수 |
-| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `~/.pincapture/clipboard/` 에 임시 PNG (매번 비우고 다시 씀). 복사하지 못한 것이 있으면 몇 개인지 알린다 |
+| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `COPIES_DIR`(`~/.pincapture/clipboard/`) 에 임시 PNG. `clear_copies()` 가 복사할 때마다, 앱이 켜질 때와 끝날 때(`clear_copies_at_exit`) 비운다. 복사하지 못한 것이 있으면 몇 개인지 알린다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |
 | `_pin_selected()` | 모두 핀, 32px 씩 계단식 배치 |
 | `_open_folder()` | 저장 폴더 열기 (없으면 생성) |
@@ -398,9 +398,10 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 7. 단일 인스턴스 확인: `SINGLETON_NAME` 에 300 ms 안에 연결되면 `show`/`tray` 를 보내고 종료 코드 0 (`show` 전에는 `AllowSetForegroundWindow(ASFW_ANY)`).
 8. 아니면 `removeServer`(비정상 종료 잔여물) → `QLocalServer` + `UserAccessOption` → `listen`.
 9. Windows: `CreateMutexW(APP_MUTEX_NAME)` 를 `_APP_MUTEX` 에 보관 (프로세스가 끝나면 OS 가 해제).
-10. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 `announce_hotkey_failures()`.
-11. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
-12. `PINCAP_TEST_RESTART` 면 1.5초 뒤 `restart_app` → `app.exec()`.
+10. `clear_copies()`, `aboutToQuit` → `clear_copies_at_exit` (12.6절의 임시 PNG). 단일 인스턴스 확인보다 앞에 두면 실행 중인 앱이 클립보드에 올려 둔 파일을 지운다.
+11. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 `announce_hotkey_failures()`.
+12. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
+13. `PINCAP_TEST_RESTART` 면 1.5초 뒤 `restart_app` → `app.exec()`.
 
 ---
 

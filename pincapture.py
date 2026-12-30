@@ -4620,6 +4620,26 @@ def write_image(img: QImage, path, quality: int = -1) -> str:
     return reason
 
 
+COPIES_DIR = CONFIG_DIR / "clipboard"
+
+
+def clear_copies() -> None:
+    """저장 안 된 캡처 여러 개를 파일로 복사하려고 만든 임시 PNG 를 지운다."""
+    for png in COPIES_DIR.glob("*.png"):
+        try:
+            png.unlink(missing_ok=True)
+        except OSError:
+            pass                                # 다른 프로그램이 아직 읽고 있다. 다음번에 지운다
+
+
+def clear_copies_at_exit() -> None:
+    """끝날 때도 지운다. 클립보드에 그 파일들이 아직 있으면 첫 장 그림만 남긴다. 지운 파일은 붙여넣을 수 없다."""
+    clip = QApplication.clipboard()
+    if clip.ownsClipboard() and any(Path(u.toLocalFile()).parent == COPIES_DIR for u in clip.mimeData().urls()):
+        clip.setImage(clip.mimeData().imageData())
+    clear_copies()
+
+
 class HistoryEntry:
     """캡처 1건: 메모리 이미지 또는 저장된 파일 경로."""
     THUMB_W = 168
@@ -6942,20 +6962,18 @@ class MainToolbar(QWidget):
                 QApplication.clipboard().setImage(img)
             return
         # 여러 개: 파일 묶음으로 복사 (탐색기·메신저·메일에 붙여넣기 가능).
-        # 저장 안 된 캡처는 ~/.pincapture/clipboard/ 에 임시 저장해 포함. 이미지만 받는 앱을 위해 첫 장도 같이 실음.
-        tmp_dir = CONFIG_DIR / "clipboard"
+        # 저장 안 된 캡처는 COPIES_DIR 에 임시 저장해 포함. 이미지만 받는 앱을 위해 첫 장도 같이 실음.
+        clear_copies()
         try:
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            for old in tmp_dir.glob("*.png"):
-                old.unlink(missing_ok=True)
-        except Exception:
-            pass
+            COPIES_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass                                # 아래에서 저장이 안 되고, 몇 개를 못 했는지 알린다
         urls, first_img, failed = [], None, 0
         for i, e in enumerate(entries):
             p = Path(e.path) if e.path else None
             if p is None or not p.exists():
                 img = e.full_image()
-                p = tmp_dir / f"캡처_{e.ts:%Y%m%d_%H%M%S}_{i}.png"
+                p = COPIES_DIR / f"캡처_{e.ts:%Y%m%d_%H%M%S}_{i}.png"
                 if img is None or write_image(img, p):
                     failed += 1
                     continue
@@ -7288,6 +7306,9 @@ def main() -> int:
             _APP_MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX_NAME)
         except Exception as e:
             print(f"[mutex] 생성 실패: {e}")
+
+    clear_copies()                              # 강제로 꺼졌을 때 남은 것. 켜져 있는 핀캡처가 없는 것을 확인한 뒤에만
+    app.aboutToQuit.connect(clear_copies_at_exit)   # PC 를 끄거나 로그아웃할 때도 온다
 
     toolbar = MainToolbar(cfg, server)
     if IS_WINDOWS:
