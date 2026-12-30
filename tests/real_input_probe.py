@@ -30,6 +30,7 @@ user32 = ctypes.WinDLL("user32")
 user32.GetForegroundWindow.restype = user32.WindowFromPoint.restype = user32.GetAncestor.restype = wintypes.HWND
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 MOVE, DOWN, UP = 0, 2, 4
 VK_ALT, VK_ESCAPE, VK_F4 = 0x12, 0x1B, 0x73
@@ -160,11 +161,16 @@ def with_settings_open():
     settings.reject()
 
 
-def with_folder_dialog_open():
-    """This one is Windows' own, not a Qt window."""
+def with_folder_dialog_open(tries=150):
+    """This one is Windows' own, not a Qt window. While Windows builds it, it can already be in front without
+    being visible, and our timers run. Come back later then: waiting here would keep it from being finished."""
     ours = [int(w.winId()) for w in QApplication.topLevelWidgets() if w.isVisible()]
-    held["folder dialog: open"] = wait(lambda: user32.GetForegroundWindow() not in ours, 15000)
     dialog = user32.GetForegroundWindow()
+    is_open = dialog not in ours and bool(user32.IsWindowVisible(dialog))
+    if not is_open and tries:
+        QTimer.singleShot(100, lambda: with_folder_dialog_open(tries - 1))
+        return
+    held["folder dialog: open"] = is_open
     freeze("region")
     held["folder dialog: a drag captures"] = drag_captures()
     freeze("region")
