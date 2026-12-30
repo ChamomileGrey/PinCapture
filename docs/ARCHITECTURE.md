@@ -23,7 +23,7 @@
 | 6. 핀 창 | `PinWindow`, `recognize_image`, `RecentPinStore` | 항상 위 이미지, OCR, 투명도·클릭 통과, 최근 핀 |
 | 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
 | 8. 전역 단축키 | `_HotkeyWindow`, `_HotkeyHook`, `_HotkeyFilter`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기, 겹친 조합 먼저 받기 |
-| 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `set_shortcut_app_id`, `force_foreground` | AppUserModelID·재실행 정보, 창 전경 전환 |
+| 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `write_shortcut`, `force_foreground` | AppUserModelID·재실행 정보, `.lnk` 파일 쓰기, 창 전경 전환 |
 | 10. 바로가기 | `create_shortcut` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk` |
 | 11. 설정 창 | `SettingsDialog` | 설정 편집 |
 | 12. 메인 창 | `ToolButton`, `MainToolbar` | UI, 트레이, 중복 실행 수신, 캡처 파이프라인, 보관함, 종료 |
@@ -227,7 +227,7 @@ Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 등
 | `_GUID`, `_PROPERTYKEY`, `_PROPVARIANT`, `_IID_IPropertyStore`, `_FMTID_AppUserModel`, `_PKEY` | `System.AppUserModel.*` 속성용 ctypes 정의 |
 | `_special_folder(name)` | `SHGetFolderPathW` (Desktop/Startup/Programs) |
 | `_com_method`, `_propstore_set(ps, props)` | `IPropertyStore` vtable 직접 호출 (2 Release, 6 SetValue, 7 Commit), `VT_LPWSTR` 값 기록 |
-| `set_shortcut_app_id(lnk)` | `.lnk` 에 `System.AppUserModel.ID` |
+| `write_shortcut(lnk, argv, folder, icon)` | `.lnk` 를 쓰고 그 안에 `System.AppUserModel.ID` 도 넣음 (10절) |
 | `set_window_taskbar_identity(hwnd)` | 메인 창에 ID + `RelaunchCommand` + `RelaunchDisplayNameResource` + `RelaunchIconResource`. `main()` 이 **창을 보이기 전에** 호출 |
 
 프로세스 자체의 ID 는 `main()` 이 `SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)` 로 설정. 설치 프로그램 바로가기의 `AppUserModelID` 와 같아야 한다.
@@ -241,17 +241,18 @@ Alt 키를 대신 눌러 주는 방법은 쓰지 않는다. 다른 앱에 Alt �
 
 받은 창을 Windows 파일 창이 막고 있으면(`IsWindowEnabled` 가 거짓) 그 창 대신 파일 창을 앞으로 보낸다 (`GetLastActivePopup`). 막힌 창은 전경이 되지 못한다.
 
-Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId()` 가 실제 HWND 가 아니기 때문. Windows 가 아니면 세 함수 모두 `False` 를 돌려주는 대체 구현.
+Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId()` 가 실제 HWND 가 아니기 때문. Windows 가 아니면 `set_window_taskbar_identity` 와 `force_foreground` 는 `False` 를 돌려주는 대체 구현.
 
 ---
 
 ## 10. 바로가기: `create_shortcut(where)`
 
 - `where`: `Desktop` | `Startup` | `Programs`. 이름은 항상 `핀캡처.lnk` (설치 프로그램과 같은 이름 → 제거 시 `[UninstallDelete]` 가 함께 지움).
-- PowerShell `WScript.Shell` 스크립트를 UTF-16LE base64 `-EncodedCommand` 로 실행 (경로의 따옴표·한글 안전).
+- `write_shortcut` 이 앱 안에서 Windows 셸 개체(`IShellLinkW` → `IPersistFile::Save`)로 쓴다. PowerShell 을 포함해 다른 프로그램을 띄우지 않는다. 숨긴 `powershell -EncodedCommand` 는 악성 코드가 흔히 쓰는 모습이라 보안 프로그램이 의심하거나 막는다.
+- COM 은 Qt 의 `windows` 플랫폼이 이미 초기화해 두었다. offscreen 으로 도는 시험은 `CoInitialize` 를 직접 부른다.
 - 대상·인수는 `launch_argv()`, 시작 위치는 `app_dir()`. `Startup` 은 `--tray` 를 붙임.
 - `Desktop`/`Startup` 을 만들 때 `Programs`(시작 메뉴)도 함께 갱신 — Windows 가 작업 표시줄 고정 때 AppID 가 같은 시작 메뉴 바로가기를 찾기 때문.
-- 만든 뒤 `set_shortcut_app_id`. 결과는 `(성공 여부, 메시지)`.
+- 결과는 `(성공 여부, 메시지)`. 못 만들었으면 메시지 둘째 줄이 Windows 의 오류 문장이다.
 
 ---
 

@@ -76,8 +76,8 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 | 파일 이름 | `핀캡처.lnk` | `핀캡처.lnk` | `핀캡처.lnk`, `핀캡처 사용법.lnk` |
 | 대상 | `launch_argv()`: 소스면 `pythonw.exe "<경로>\pincapture.py"`, EXE면 `PinCapture.exe` | 같음 + `--tray` | `{app}\PinCapture.exe`(자동 실행은 `--tray`) |
 | 시작 위치 | `app_dir()` | `app_dir()` | `{app}` |
-| AppUserModelID | `set_shortcut_app_id`로 기록 | 같음 | `[Icons]`의 `AppUserModelID` |
-| 만드는 방법 | 숨김 PowerShell `WScript.Shell`(`-EncodedCommand`) | 같음 | Inno Setup |
+| AppUserModelID | `write_shortcut`이 함께 기록 | 같음 | `[Icons]`의 `AppUserModelID` |
+| 만드는 방법 | 앱이 직접(`write_shortcut`, `IShellLinkW`) | 같음 | Inno Setup |
 
 - 이름이 같아서 나중에 만든 쪽이 덮어써요. 설치판을 **제거하면** 바탕화면·시작 프로그램·시작 메뉴의 `핀캡처.lnk`를 모두 지워요(`[UninstallDelete]`). 같은 계정에 소스 실행판 바로가기가 있었다면 그것도 사라지니 설정 창에서 다시 만들어요.
 - 자동 실행을 끄는 버튼은 앱에 없어요. Windows 설정 → 앱 → 시작 프로그램에서 끄거나 `shell:startup` 폴더의 `핀캡처.lnk`를 지워요.
