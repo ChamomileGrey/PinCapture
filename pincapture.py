@@ -6969,7 +6969,8 @@ def run_selftest() -> int:
     grab(tb, "main", size=(1080, 720))
 
     # 2) 설정 창
-    dlg = SettingsDialog(cfg, hotkey_ok=tb.hotkeys.available, hotkey_failed=tb.hotkeys.failed)
+    dlg = SettingsDialog(cfg, hotkey_ok=tb.hotkeys.available, hotkey_failed=tb.hotkeys.failed,
+                         hotkey_shared=tb.hotkeys.shared)
     dlg.adjustSize()
     grab(dlg, "settings")
 
