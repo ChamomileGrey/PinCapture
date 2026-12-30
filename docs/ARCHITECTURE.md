@@ -2,7 +2,7 @@
 
 새 유지보수 담당자용 `pincapture.py` 지도. 앱 전체가 저장소 루트의 파일 하나(약 2,400줄)에 있다.
 
-- 작성 기준: `APP_VERSION = "0.10.3"` (2026-11-04). 내용이 코드와 다르면 **코드가 맞다**.
+- 작성 기준: `APP_VERSION = "0.10.3"` (2026-11-04), 단축키 부분은 `0.10.5` (2026-12-30). 내용이 코드와 다르면 **코드가 맞다**.
 - 줄 번호는 금방 바뀌므로 쓰지 않음. 함수·클래스 이름으로 찾을 것 (`Ctrl+F` / `grep -n "def 이름"`).
 - 아래 절 순서 = 파일 안의 순서.
 - 관련: 실행·빌드 안내 `docs/DEVELOPMENT.md` (일부 오래됨), 빌드 `installer/build.py`, 설치 스크립트 `installer/PinCapture.iss`, 시험 `tests/`.
@@ -22,7 +22,7 @@
 | 5. 영역 선택 | `SelectionOverlay`, `RegionCaptureSession` | 모니터마다 정지 화면 오버레이 |
 | 6. 핀 창 | `PinWindow`, `recognize_image`, `RecentPinStore` | 항상 위 이미지, OCR, 투명도·클릭 통과, 최근 핀 |
 | 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
-| 8. 전역 단축키 | `HotkeyManager` | pynput `GlobalHotKeys` 래퍼 |
+| 8. 전역 단축키 | `_HotkeyWindow`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기 |
 | 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `set_shortcut_app_id`, `force_foreground` | AppUserModelID·재실행 정보, 창 전경 전환 |
 | 10. 바로가기 | `create_shortcut` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk` |
 | 11. 설정 창 | `SettingsDialog` | 설정 편집 |
@@ -39,7 +39,7 @@ flowchart LR
     main -.->|"--quit"| SQ["_send_quit_to_running()"]
     main -.->|"--selftest"| ST["run_selftest()"]
     TB --> SRV["QLocalServer (SINGLETON_NAME)"]
-    TB --> HK["HotkeyManager (pynput 스레드)"]
+    TB --> HK["HotkeyManager (WM_HOTKEY 창)"]
     TB --> TR["QSystemTrayIcon"]
     TB --> RS["RegionCaptureSession"]
     RS --> OV["SelectionOverlay x 모니터 수"]
@@ -70,7 +70,7 @@ flowchart LR
 
 `_handle_missing_deps(err)`:
 - `FROZEN` 이면: 구성 요소 손상 안내 메시지 후 종료 코드 1 (다른 Python 을 찾거나 pip 안내 하지 않음).
-- 소스 실행이면: `_find_python_with_deps()` 가 `py -0p` 목록, Miniconda/Anaconda, `%LOCALAPPDATA%\Programs\Python\Python3*` 에서 `import PySide6, pynput` 되는 Python 을 찾음 (없으면 PySide6 만 되는 것). 찾으면 `PINCAP_REEXEC=1` 을 붙여 같은 인수로 재실행 (무한 재실행 방지), 콘솔 없이 실행됐으면 `pythonw.exe` 사용. 못 찾으면 `pip install` 명령을 보여 주고 종료 코드 1.
+- 소스 실행이면: `_find_python_with_deps()` 가 `py -0p` 목록, Miniconda/Anaconda, `%LOCALAPPDATA%\Programs\Python\Python3*` 에서 `import PySide6` 되는 Python 을 찾음. 찾으면 `PINCAP_REEXEC=1` 을 붙여 같은 인수로 재실행 (무한 재실행 방지), 콘솔 없이 실행됐으면 `pythonw.exe` 사용. 못 찾으면 `pip install` 명령을 보여 주고 종료 코드 1.
 
 시험에 주는 영향: `CONFIG_DIR`, `LOG_PATH`, `SINGLETON_NAME` 이 import 때 정해지므로 `tests/conftest.py` 는 import **전에** `USERPROFILE`/`HOME`/`PINCAP_NO_LOG`/`QT_QPA_PLATFORM=offscreen` 을 설정하고, import 후 `sys.excepthook` 을 원래대로 되돌린다.
 
@@ -191,11 +191,15 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 
 ## 8. 전역 단축키: `HotkeyManager`
 
-- `restart(hotkeys)`: `stop()` → `from pynput import keyboard` (실패하면 `available=False`, `error` 기록, 앱은 계속 동작) → 각 조합을 `keyboard.HotKey.parse` 로 검사, 잘못된 것은 건너뜀 → `keyboard.GlobalHotKeys(mapping)` 데몬 스레드 시작.
-- 콜백은 **pynput 스레드**에서 `triggered.emit(mode)` 만 한다. 수신자(`MainToolbar._on_hotkey`)가 메인 스레드 객체라 Qt 가 큐 연결로 메인 스레드에서 실행.
-- `mapping` 은 조합 문자열이 키라서 두 모드에 같은 조합을 넣으면 마지막 것만 남음.
-- 속성 `available`, `error` 는 설정 창 제목과 `--selftest` 출력이 씀.
-- pynput 은 프로그램이 주입한 키 입력을 무시하므로 단축키 자동 시험은 불가.
+Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 키를 엿보는 훅이 아니라서 등록한 조합은 앞에 있는 앱에 전달되지 않는다. 어떤 키가 눌려 있는지도 Windows 가 판단한다 (0.10.4 까지 쓴 pynput 은 눌린 키를 따로 기억해서, 잠금 화면에서 뗀 Ctrl·Alt 가 남으면 글자 하나로 캡처가 떴다).
+
+- 표기 (파일 앞쪽 "단축키 표기"): `parse_hotkey` 가 `<ctrl>+<alt>+a` 나 `Ctrl+Alt+A` 를 `(수식키 비트, 가상 키 번호)` 로 바꾼다. 쓸 수 없으면 이유를 담아 `ValueError`. `normalize_hotkey` 는 설정 파일 표기, `hotkey_label` 은 화면 표기. 기호 키는 지금 자판에서 찾고(`VkKeyScanW`), `<alt_gr>` 은 Alt 로 읽는다.
+- `_HotkeyWindow`: 메시지만 받는 보이지 않는 창(message-only). 등록은 창을 만든 스레드에서만 되므로 메인 스레드에서 만들고, Qt 이벤트 루프가 꺼낸 `WM_HOTKEY` 가 `_hotkey_wndproc` 로 온다. 메인 창의 HWND 를 쓰지 않아서 창을 숨겨도, offscreen 시험에서도 온다.
+- `restart(hotkeys)`: `stop()` → 겹친 조합을 빼고(`iter_hotkey_bindings`, 먼저 나온 모드가 이김) 하나씩 `MOD_NOREPEAT` 로 등록. 하나가 실패해도 나머지는 등록한다.
+- `failed`: 모드 → 쓸 수 없는 이유. 다른 프로그램이나 Windows 가 이미 쓰는 조합이면 오류 1409. `hotkey_failure_text` 가 이유별로 묶고, 시작할 때의 알림(`announce_hotkey_failures`)·설정 창·빠른 안내·툴팁이 보여 준다.
+- `available`: 하나라도 되거나 모두 비워 뒀으면 `True`. `error` 는 로그와 `--selftest` 출력용 요약. Windows 가 아니면 `available=False` 이고 앱은 계속 동작한다.
+- `triggered(str)` 은 큐 연결. 창 프로시저 안에서 바로 캡처를 시작하지 않게 하기 위함.
+- 프로그램이 만든 키 입력에도 반응하므로 실제 키로 시험할 수 있다 (`tests/test_hotkeys.py`).
 
 ---
 
@@ -218,8 +222,9 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 `force_foreground(hwnd)` — Windows 의 전경 잠금을 단계적으로 우회:
 1. `SetForegroundWindow`
 2. 전경 창 입력 스레드에 `AttachThreadInput` 후 전환
-3. Alt 키 누른 상태에서 전환
-4. 그래도 안 되면 TOPMOST 켰다 끄기 (맨 앞에만 두고 로그 기록)
+3. 그래도 안 되면 TOPMOST 켰다 끄기 (맨 앞에만 두고 로그 기록)
+
+Alt 키를 대신 눌러 주는 방법은 쓰지 않는다. 다른 앱에 Alt 가 들어가고, 등록한 단축키로도 읽힌다.
 
 Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId()` 가 실제 HWND 가 아니기 때문. Windows 가 아니면 세 함수 모두 `False` 를 돌려주는 대체 구현.
 
@@ -237,11 +242,11 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 
 ## 11. 설정 창: `SettingsDialog` / 안내·정보
 
-- `WelcomeDialog(cfg)`: 단축키(`hotkey_label` 로 `Ctrl+Alt+A` 처럼 표시)와 핀 사용법. 후원 버튼은 없다.
+- `WelcomeDialog(cfg, hotkey_failed=…)`: 단축키(`hotkey_label` 로 `Ctrl+Alt+A` 처럼 표시)와 핀 사용법. 쓸 수 없는 단축키가 있으면 그 위에 이유를 적는다. 후원 버튼은 없다.
 - `AboutDialog`: 버전, `APP_PUBLISHER` / `APP_PUBLISHER_EN`, 라이선스 요약, `third_party_notices_path()` 열기, `open_kofi()` (`KOFI_URL` = `https://ko-fi.com/chamomilegrey`).
 - `prepare_config()` / `should_auto_welcome()`: 첫 실행에만 안내를 자동으로 연다. `--tray` 이고 트레이가 있으면 열지 않는다.
-- `SettingsDialog(cfg, hotkey_ok, parent)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1), 아래 "전역 단축키"(모드별 입력칸, 기본값 복원).
-- `_accept()`: pynput 이 있으면 `keyboard.HotKey.parse` 로 단축키 검사 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로.
+- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1), 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다).
+- `_accept()`: `normalize_hotkey` 로 단축키를 검사하고 설정 파일 표기로 맞춤 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로.
 - 저장과 단축키 재등록은 호출한 쪽(`MainToolbar.open_settings`)이 한다.
 
 ---
@@ -339,7 +344,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 
 ### 12.8 설정 열기
 
-`open_settings()`: `SettingsDialog(self.cfg, self.hotkeys.available).exec()` → OK 면 `save_config` → `hotkeys.restart` → `_update_tooltips`. 저장 폴더를 바꿔도 보관함 목록을 다시 읽지는 않음.
+`open_settings()`: 실패한 단축키가 있으면 먼저 다시 등록해 봄(그사이 다른 프로그램이 놓았을 수 있음) → `SettingsDialog(…).exec()` → OK 면 `save_config` → `_restart_hotkeys()`(다시 등록, 핀 안내·툴팁 갱신) → `announce_hotkey_failures()`. 저장 폴더를 바꿔도 보관함 목록을 다시 읽지는 않음.
 
 ---
 
@@ -349,8 +354,8 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 - 오버레이 좌표 변환과 200% DPI 변환(`dpi_mapping_ok` / `dpi_mapping_FAIL`)을 출력.
 - 단축키 상태(`available`, `listener_alive`, `error`), 버전, `FROZEN`, `launch_argv`, `relaunch_command`, `app_dir`, 아이콘 경로를 출력.
 - 쓰는 곳: `installer/build.py` 의 빌드 후 연기 시험(EXE, offscreen), `tests/test_process.py`, `docs/images/` 스크린샷.
-- 주의: 종료 코드는 렌더링이 끝나면 항상 0 (`dpi_mapping_FAIL` 이어도). `MainToolbar(cfg)` 를 실제로 만들므로 단축키를 잠깐 실제 등록하고, 홈을 격리하지 않으면 실제 설정 파일을 읽는다.
-- 스크린샷 다시 만들기: offscreen 은 글꼴이 없어 글자가 안 나오므로 실제 Windows 화면에서, 격리된 홈과 중립 저장 폴더(예: `C:\Users\<사용자>\Pictures\PinCapture`)로 실행 — 설정 창 그림에 경로가 찍힌다.
+- 주의: 종료 코드는 렌더링이 끝나면 항상 0 (`dpi_mapping_FAIL` 이어도). `MainToolbar(cfg)` 를 실제로 만들므로 단축키를 잠깐 실제 등록하고(핀캡처가 켜져 있으면 모두 1409 로 실패), 홈을 격리하지 않으면 실제 설정 파일을 읽는다.
+- 스크린샷 다시 만들기: offscreen 은 글꼴이 없어 글자가 안 나오므로 실제 Windows 화면에서, 격리된 홈과 중립 저장 폴더(예: `C:\Users\<사용자>\Pictures\PinCapture`)로 실행 — 설정 창 그림에 경로가 찍힌다. 켜 둔 핀캡처는 먼저 종료한다 (단축키 실패 안내가 찍힌다).
 
 ---
 
@@ -373,7 +378,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 7. 단일 인스턴스 확인: `SINGLETON_NAME` 에 300 ms 안에 연결되면 `show`/`tray` 를 보내고 종료 코드 0 (`show` 전에는 `AllowSetForegroundWindow(ASFW_ANY)`).
 8. 아니면 `removeServer`(비정상 종료 잔여물) → `QLocalServer` + `UserAccessOption` → `listen`.
 9. Windows: `CreateMutexW(APP_MUTEX_NAME)` 를 `_APP_MUTEX` 에 보관 (프로세스가 끝나면 OS 가 해제).
-10. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`.
+10. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 `announce_hotkey_failures()`.
 11. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
 12. `PINCAP_TEST_RESTART` 면 1.5초 뒤 `restart_app` → `app.exec()`.
 
@@ -385,12 +390,12 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 sequenceDiagram
     autonumber
     actor U as 사용자
-    participant HK as HotkeyManager (pynput 스레드)
+    participant HK as HotkeyManager (WM_HOTKEY 창)
     participant TB as MainToolbar
     participant RS as RegionCaptureSession
     participant OV as SelectionOverlay (모니터마다)
     U->>HK: Ctrl+Alt+A
-    HK-->>TB: triggered("region"), 큐 연결로 메인 스레드
+    HK-->>TB: triggered("region"), 큐 연결
     TB->>TB: _on_hotkey → capture("region")<br/>_capturing=True, 설정이면 hide()
     Note over TB: QTimer 30 ms (숨겼으면 220 ms)
     TB->>RS: _run_region(pin=False)<br/>finished→_finish, blocked→_capture_blocked
@@ -503,10 +508,10 @@ sequenceDiagram
 8. 모든 캡처 경로는 `_finish(...)` 를 **정확히 한 번** 부른다. 안 부르면 `_capturing` 이 `True` 로 남아 이후 캡처가 전부 무시되고 창이 숨은 채로 남는다.
 9. `RegionCaptureSession` 은 끝날 때까지 `MainToolbar._session` 이 참조를 쥔다 (안 그러면 가비지 수집).
 10. `history` 와 `listw` 의 순서는 항상 일치 (12.6).
-11. `HotkeyManager` 콜백(pynput 스레드)에서는 시그널만 emit. 위젯을 직접 만지지 않음.
+11. `HotkeyManager` 는 창 프로시저 안에서 시그널만 emit (큐 연결). 캡처나 위젯 작업을 직접 하지 않음. 등록과 해제는 메인 스레드에서만.
 12. `set_window_taskbar_identity` 는 메인 창을 처음 `show()` 하기 전에.
 13. `APP_VERSION = "X.Y.Z"` 줄 형식 유지 (큰따옴표, `=` 양쪽 공백 한 칸). `build.py` 와 CI 태그 검사가 정규식으로 읽는다.
-14. 빌드는 PyInstaller **onedir** 유지 (onefile 은 시작 6~14초, onedir 약 3초). pynput 은 `.py` 그대로(`module_collection_mode`, LGPL 교체 가능성). 안 쓰는 Qt 플러그인은 `PinCapture.spec` 의 `DROP` 에서 빼고 `build.py` 의 `MUST_HAVE`/`MUST_NOT` 가 검사 — 둘과 `THIRD_PARTY_NOTICES.txt` 를 함께 맞춘다.
+14. 빌드는 PyInstaller **onedir** 유지 (onefile 은 시작 6~14초, onedir 약 3초). 안 쓰는 Qt 플러그인은 `PinCapture.spec` 의 `DROP` 에서 빼고 `build.py` 의 `MUST_HAVE`/`MUST_NOT` 가 검사 — 둘과 `THIRD_PARTY_NOTICES.txt` 를 함께 맞춘다.
 15. `.iss` 와 `installer/docs/*.txt` 는 UTF-8 BOM + CRLF (Inno 는 BOM 이 있어야 한글을 읽음, `.gitattributes` 참고).
 16. 새 외부 의존성은 `installer/docs/THIRD_PARTY_NOTICES.txt` 고지 + `installer/docs/licenses/` 라이선스 원문 추가.
 
@@ -517,11 +522,10 @@ sequenceDiagram
 | 바꿀 것 | 고칠 곳 |
 |---|---|
 | **UI 문구** | 번역 테이블 없음 — `pincapture.py` 안의 리터럴. 위치: `_excepthook`, `_handle_missing_deps`, `SelectionOverlay.paintEvent`(안내 태그), `PinWindow`(툴팁·`contextMenuEvent`), `PreviewPane.paintEvent`, `create_shortcut`, `SettingsDialog`, `MainToolbar` 의 `_build_ui`·`_update_tooltips`·`_build_tray`·`closeEvent`·`_capture_blocked`·`_notify`·`_refresh_info`·`_copy_selected`·`_save_selected_as`. 말투는 해요체로 통일하는 중 (예전 문구는 반말). 시험이 일부 문구를 검사: `tests/test_history.py`(`"2개 선택"`, `"목록에서 제거 (2)"`, `"아직 캡처가 없어"`), `tests/test_capture_blocked.py`(`"전자문서"`, `"닫"`, 버튼에 `"다시 시작"` 없음). 버튼·메뉴 이름을 바꾸면 `installer/docs/사용법.txt` 와 `docs/images/*.png`(13절 방법으로 다시 생성)도. 설치 프로그램 문구는 `installer/PinCapture.iss` 에 따로 |
-| **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `SettingsDialog` 의 `labels` 사전 (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
+| **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `HOTKEY_LABELS` (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
 | **새 설정** | ① `DEFAULTS` 에 키 (기존 사용자는 `load_config` 병합으로 자동 기본값) ② `SettingsDialog.__init__` 에 위젯, `_accept` 에서 `cfg` 에 기록 ③ 쓰는 곳에서 `self.cfg["키"]` ④ 시험 픽스처가 끄거나 고정해야 하면 `tests/conftest.py` 의 `toolbar` 의 `cfg.update` ⑤ 2절 표, `사용법.txt` |
 | **새 트레이 메뉴 항목** | `MainToolbar._build_tray` 에 `m.addAction(문구, 슬롯)`. 트레이가 없는 환경(`_tray is None`)에서도 같은 기능에 닿을 길이 필요하면 메인 창 버튼도 |
-| **단축키 형식·파싱** | 형식은 pynput 문법(`<ctrl>+<alt>+a`). 등록·건너뛰기: `HotkeyManager.restart` (`keyboard.HotKey.parse`, `keyboard.GlobalHotKeys`). 입력 검사: `SettingsDialog._accept`. 안내 문구: `SettingsDialog.__init__` 의 placeholder·`tip`. 기본값: `DEFAULTS["hotkeys"]`. 표시: `_update_tooltips`(문자열 그대로) |
-| **pynput → Win32 `RegisterHotKey` 교체** (검토 중) | `HotkeyManager` 만 교체하고 겉모양 유지: `triggered(str)`, `available`, `error`, `restart(dict)`, `stop()`, `_listener.is_alive()`(`run_selftest` 가 씀). 기존 설정 파일의 pynput 형식 문자열을 계속 읽거나 변환할 것. 함께: `requirements.txt`, `PinCapture.spec` 의 `module_collection_mode`, `build.py` `MUST_HAVE` 의 `_internal/pynput/keyboard/_win32.py`, `THIRD_PARTY_NOTICES.txt`·`licenses/`(pynput LGPL, six), `_find_python_with_deps`·`_handle_missing_deps` 의 pynput 언급 |
+| **단축키 형식·파싱** | 설정 파일 형식은 `<ctrl>+<alt>+a` (0.10.4 까지 쓴 pynput 문법과 같음. 예전 설정 파일을 계속 읽어야 함). 읽기: `_read_hotkey` 와 그 위의 키 이름 표. 등록·건너뛰기: `HotkeyManager.restart`. 입력 검사: `SettingsDialog._accept`. 안내 문구: `SettingsDialog.__init__` 의 placeholder·`tip`, 실패 이유는 `hotkey_failure_text`. 기본값: `DEFAULTS["hotkeys"]`. 표시: `hotkey_label`. 시험: `tests/test_hotkeys.py` |
 | **앱 버전** | `APP_VERSION` 한 곳 + 파일 맨 위 주석 이력. 태그는 `vX.Y.Z` 가 `APP_VERSION` 과 같아야 CI 통과 |
 | **색·스타일** | 색 상수(`ACCENT` 등)와 `_build_ui`·`ToolButton`·`_header_btn` 의 스타일시트. 미리보기 배경·오버레이 어둡기는 `PreviewPane.paintEvent`·`SelectionOverlay.paintEvent` 에 직접 |
 | **앱 아이콘** | `make_app_icon`. 소스 실행은 `~/.pincapture/pincapture.ico` 를 한 번만 만들므로 바꾼 뒤 그 파일을 지워야 바로가기·작업 표시줄에 반영. EXE 아이콘은 다시 빌드 |

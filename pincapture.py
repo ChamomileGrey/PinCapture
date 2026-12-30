@@ -38,7 +38,11 @@
 #   v0.10.4 2026-11-04 Grok (Grok 4.7) — 표시 기본 도구를 낙서로 두고, 떠 있는 핀을
 #                      그 창·자리·크기 그대로 편집. 핀이 있으면 새 창을 띄우지 않음.
 #                      다른 그림이면 맨 앞 핀을 알리고, 숨기거나 최소화하거나 없애면 도구를 닫음
-#   Created: 2026-08-04 by Claude via claude.ai / Modified: 2026-11-04 by Grok 4.7 via Cursor
+#   v0.10.5 2026-12-30 Claude Code — 전역 단축키를 pynput 키보드 훅에서 Win32 RegisterHotKey 로 교체.
+#                      누른 조합이 앞에 있는 앱에도 들어가던 문제, 잠금 화면을 거치면 수식키가 눌린
+#                      채로 남아 글자 하나로 캡처가 뜨던 문제. 등록하지 못한 단축키는 어느 것이 왜
+#                      안 되는지 설정 창·빠른 안내·알림에 보여 줌
+#   Created: 2026-08-04 by Claude via claude.ai / Modified: 2026-12-30 by Claude Code
 #   빌드: installer/build.py  (PyInstaller onedir + Inno Setup → PinCapture-Setup-<버전>.exe)
 """
 핀캡처 (PinCapture) — 화면 캡처 도구
@@ -77,7 +81,7 @@ IS_WINDOWS = sys.platform == "win32"
 _NO_WINDOW = 0x08000000 if IS_WINDOWS else 0   # subprocess.CREATE_NO_WINDOW
 
 APP_NAME = "핀캡처"
-APP_VERSION = "0.10.4"
+APP_VERSION = "0.10.5"
 APP_PUBLISHER = "캐모마일그레이"                 # 정보 창에 보이는 이름
 APP_PUBLISHER_EN = "ChamomileGrey"             # 설치 정보·EXE 속성과 같은 영문 이름
 KOFI_URL = "https://ko-fi.com/chamomilegrey"   # 후원하기. 이 주소만 연다
@@ -180,7 +184,7 @@ sys.excepthook = _excepthook
 
 
 def _find_python_with_deps() -> "str | None":
-    """PySide6(가능하면 pynput 도)가 설치된 다른 Python 실행 파일을 찾는다."""
+    """PySide6 가 설치된 다른 Python 실행 파일을 찾는다."""
     import re
     import subprocess
     cands = []
@@ -213,20 +217,15 @@ def _find_python_with_deps() -> "str | None":
         if key == str(Path(sys.executable).resolve()).lower():
             continue
         ordered.append(c)
-    fallback = None
     for c in ordered:
         try:
-            r = subprocess.run([c, "-c", "import PySide6, pynput"], capture_output=True,
+            r = subprocess.run([c, "-c", "import PySide6"], capture_output=True,
                                timeout=30, creationflags=_NO_WINDOW)
             if r.returncode == 0:
                 return c
-            r = subprocess.run([c, "-c", "import PySide6"], capture_output=True,
-                               timeout=30, creationflags=_NO_WINDOW)
-            if r.returncode == 0 and fallback is None:
-                fallback = c
         except Exception:
             pass
-    return fallback
+    return None
 
 
 def _handle_missing_deps(err: Exception) -> None:
@@ -258,12 +257,12 @@ def _handle_missing_deps(err: Exception) -> None:
             print(f"[deps] 재실행 실패: {e}")
     pip_py = sys.executable
     _msgbox("핀캡처 — 필요한 패키지가 없음",
-            "이 Python 에는 PySide6 가 설치돼 있지 않아서 실행할 수 없어.\n\n"
+            "이 Python에는 PySide6가 설치돼 있지 않아서 실행할 수 없어요.\n\n"
             f"실행한 Python: {pip_py}\n\n"
             "해결 (명령 프롬프트에서):\n"
-            f'    "{pip_py}" -m pip install PySide6 pynput\n\n'
-            "또는 PySide6 가 설치된 Python 으로 실행하면 돼. "
-            "(설정 창의 '바탕화면 아이콘 만들기'는 현재 실행 중인 Python 을 기억함)\n\n"
+            f'    "{pip_py}" -m pip install PySide6\n\n'
+            "또는 PySide6가 설치된 Python으로 실행해 주세요. "
+            "(설정 창의 '바탕화면 아이콘 만들기'는 지금 실행 중인 Python을 기억해요)\n\n"
             f"로그: {LOG_PATH}")
     sys.exit(1)
 
@@ -326,6 +325,7 @@ BG = "#FAFBFD"
 BORDER = "#D5DCE6"
 TEXT = "#2B3442"
 TEXT_SUB = "#6B7686"
+WARN = "#B42318"                               # 안 되는 단축키처럼 고쳐야 할 것을 알리는 글자
 
 # ---------------------------------------------------------------------------
 # 설정
@@ -442,29 +442,13 @@ def should_auto_welcome(cfg: dict, start_in_tray: bool, tray_available: bool) ->
 
 
 def hotkey_label(combo: str) -> str:
-    """pynput 형식(<ctrl>+<alt>+a)을 화면에 보일 표기(Ctrl+Alt+A)로 바꾼다."""
-    if not combo or not str(combo).strip():
-        return "없음"
-    names = {
-        "ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "alt_gr": "AltGr",
-        "shift": "Shift", "cmd": "Win", "super": "Win", "win": "Win",
-        "print_screen": "PrintScreen", "esc": "Esc", "escape": "Esc",
-        "space": "Space", "tab": "Tab", "enter": "Enter", "backspace": "Backspace",
-    }
+    """설정 파일의 표기(<ctrl>+<alt>+a)를 화면에 보일 표기(Ctrl+Alt+A)로 바꾼다."""
     out = []
-    for part in str(combo).split("+"):
-        raw = part.strip()
-        if not raw:
-            continue
-        key = raw[1:-1] if (raw.startswith("<") and raw.endswith(">") and len(raw) > 2) else raw
-        key_l = key.lower()
-        if key_l in names:
-            out.append(names[key_l])
-        elif len(key) == 1:
-            out.append(key.upper())
-        else:
-            out.append(key.replace("_", " ").title().replace(" ", ""))
-    return "+".join(out) if out else "없음"
+    for part in _hotkey_parts(combo):
+        name = _hotkey_key_name(part)
+        if name:
+            out.append("Win" if name == "cmd" else name.replace("_", " ").title().replace(" ", ""))
+    return "+".join(out) or "없음"
 
 
 def third_party_notices_path() -> Path:
@@ -1666,43 +1650,147 @@ def _log_exc(tag: str, exc: BaseException, note: str = "") -> None:
     traceback.print_exc(file=sys.stderr)
 
 
-def format_hotkey(combo: str) -> str:
-    """pynput 표기 `<ctrl>+<alt>+x` 를 `Ctrl+Alt+X` 로."""
-    names = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "cmd": "Win"}
-    parts = []
-    for raw in (combo or "").split("+"):
-        key = raw.strip().strip("<>").lower()
-        if not key:
+# ---------------------------------------------------------------------------
+# 단축키 표기
+#   설정 파일에는 예전부터 쓰던 <ctrl>+<alt>+a 형식으로 적는다 (0.10.4 까지 쓴 pynput 의 형식).
+#   Ctrl+Alt+A 처럼 꺾쇠 없이 적은 것도 읽는다. 저장할 때는 예전 형식으로 맞춘다.
+# ---------------------------------------------------------------------------
+HOTKEY_LABELS = (
+    ("region", "영역 지정"), ("window", "창 캡처"), ("full", "전체 화면"), ("pin", "핀 고정"),
+    ("reopen_pin", "최근 핀 다시 열기"), ("clickthrough", "클릭 통과 해제"),
+    ("markup", "핀 표시"), ("eyedropper", "스포이트"), ("ruler", "자"),
+)
+_HOTKEY_MODS = {"ctrl": 0x0002, "alt": 0x0001, "shift": 0x0004, "cmd": 0x0008}   # MOD_*. 적는 순서대로
+_HOTKEY_VKS = {                                                                  # 이름 → 가상 키 번호
+    "backspace": 0x08, "tab": 0x09, "enter": 0x0D, "pause": 0x13, "caps_lock": 0x14, "esc": 0x1B,
+    "space": 0x20, "page_up": 0x21, "page_down": 0x22, "end": 0x23, "home": 0x24,
+    "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+    "print_screen": 0x2C, "insert": 0x2D, "delete": 0x2E, "menu": 0x5D,
+    **{f"f{n}": 0x6F + n for n in range(1, 25)},
+    "num_lock": 0x90, "scroll_lock": 0x91,
+    "media_volume_mute": 0xAD, "media_volume_down": 0xAE, "media_volume_up": 0xAF,
+    "media_next": 0xB0, "media_previous": 0xB1, "media_stop": 0xB2, "media_play_pause": 0xB3,
+}
+_HOTKEY_NAMES = {name.replace("_", ""): name for name in (*_HOTKEY_MODS, *_HOTKEY_VKS)}
+_HOTKEY_NAMES.update({                                                           # 흔히 쓰는 다른 이름
+    "control": "ctrl", "altgr": "alt", "win": "cmd", "windows": "cmd", "super": "cmd",
+    "escape": "esc", "return": "enter", "del": "delete", "ins": "insert",
+    "pgup": "page_up", "pgdn": "page_down", "prtsc": "print_screen",
+})
+# Ctrl·Alt·Win 없이도 쓸 수 있는 키. 등록한 키는 다른 앱에 전달되지 않으므로, 글자나 화살표를
+# 혼자 등록하면 어디에서도 그 키를 못 쓴다. (Pause, PrintScreen, Insert, ScrollLock, F1~F24, 미디어 키)
+_HOTKEY_ALONE = {0x13, 0x2C, 0x2D, 0x91, *range(0x70, 0x88), *range(0xA6, 0xB8)}
+
+
+def _hotkey_parts(combo) -> "list[str]":
+    """조합을 + 로 나눈다. 맨 앞이거나 구분자 바로 뒤에 온 + 는 더하기 키다 (<ctrl>++)."""
+    text = "".join(str(combo or "").split())
+    parts, start = [], 0
+    for i, ch in enumerate(text):
+        if ch == "+" and i > start:
+            parts.append(text[start:i])
+            start = i + 1
+    return parts + [text[start:]] if text else []
+
+
+def _hotkey_key_name(part: str) -> str:
+    """꺾쇠·대소문자·밑줄을 정리한 키 이름. 모르는 이름은 소문자로만 바꿔 돌려준다."""
+    if len(part) > 2 and part[0] == "<" and part[-1] == ">":
+        part = part[1:-1]
+    low = part.lower()
+    return _HOTKEY_NAMES.get(low.replace("_", "").replace("-", ""), low)
+
+
+def _symbol_vk(ch: str) -> "tuple[int, int]":
+    """영문자·숫자가 아닌 글자의 (함께 눌러야 하는 수식키, 가상 키 번호). 지금 자판에 없으면 (0, 0).
+    글자 코드를 번호로 쓰면 안 된다. 쉼표(0x2C)가 PrintScreen 이 된다."""
+    if not IS_WINDOWS or ch > "\uffff":
+        return 0, 0
+    code = _user32.VkKeyScanW(ctypes.c_wchar(ch)) & 0xFFFF   # 아래 바이트 = 키, 위 바이트 = 1 Shift·2 Ctrl·4 Alt
+    if code >> 8 not in (0, 1):
+        return 0, 0
+    return (_HOTKEY_MODS["shift"] if code >> 8 else 0), code & 0xFF
+
+
+def _read_hotkey(combo) -> "tuple[int, int, str]":
+    """조합을 (수식키 비트, 가상 키 번호, 설정 파일에 적을 표기) 로. 쓸 수 없으면 이유를 담아 ValueError."""
+    mods, extra, vk, key = 0, 0, 0, ""
+    for part in _hotkey_parts(combo):
+        name = _hotkey_key_name(part)
+        if name in _HOTKEY_MODS:
+            mods |= _HOTKEY_MODS[name]
             continue
-        parts.append(names.get(key, key.upper()))
-    return "+".join(parts)
+        if not name:
+            raise ValueError("마지막 + 뒤에 키가 없어요")
+        if vk:
+            raise ValueError("글자나 기능 키는 하나만 쓸 수 있어요")
+        if len(name) == 1:
+            key = name
+            extra, vk = (0, ord(name.upper())) if name.isascii() and name.isalnum() else _symbol_vk(name)
+        else:
+            key = f"<{name}>"
+            vk = _HOTKEY_VKS.get(name, 0)
+            if not vk and part == key and name.isdecimal() and 0 < int(name) < 255:
+                vk = int(name)                              # <65> 처럼 번호로 적은 키
+        if not vk:
+            raise ValueError(f"'{part}' 키를 찾지 못했어요")
+    if not vk:
+        raise ValueError("Ctrl, Alt 말고 글자나 기능 키가 하나 있어야 해요")
+    if not mods & ~_HOTKEY_MODS["shift"] and vk not in _HOTKEY_ALONE:
+        raise ValueError("Ctrl, Alt, Win 가운데 하나를 함께 써야 해요")
+    text = "+".join([f"<{name}>" for name, bit in _HOTKEY_MODS.items() if mods & bit] + [key])
+    return mods | extra, vk, text
 
 
-def iter_hotkey_bindings(hotkeys: dict):
-    """(모드, 조합) 을 순서대로. 빈 조합과 이미 쓴 조합(먼저 등록된 모드가 이김)은 건너뜀."""
-    seen = set()
+def parse_hotkey(combo) -> "tuple[int, int]":
+    """조합을 RegisterHotKey 에 넘길 (수식키 비트, 가상 키 번호) 로. 쓸 수 없으면 이유를 담아 ValueError."""
+    return _read_hotkey(combo)[:2]
+
+
+def normalize_hotkey(combo) -> str:
+    """조합을 설정 파일 표기로. Ctrl+Alt+A → <ctrl>+<alt>+a. 쓸 수 없으면 ValueError."""
+    return _read_hotkey(combo)[2]
+
+
+def iter_hotkey_bindings(hotkeys: dict, skipped: "dict | None" = None):
+    """(모드, 조합) 을 순서대로. 빈 조합과 이미 쓴 조합(먼저 나온 모드가 이김)은 건너뜀.
+    적은 모양이 달라도 같은 키면 겹친 것이다. skipped 를 주면 겹쳐서 건너뛴 모드와 이유를 넣는다."""
+    seen = {}
     for mode, combo in hotkeys.items():
-        combo = (combo or "").strip()
+        combo = str(combo or "").strip()
         if not combo:
             continue
-        if combo in seen:
-            print(f"[hotkey] '{combo}' 가 이미 쓰여 '{mode}' 는 건너뜀")
+        try:
+            keys = parse_hotkey(combo)
+        except ValueError:
+            keys = combo
+        if keys in seen:
+            if skipped is not None:
+                owner = dict(HOTKEY_LABELS).get(seen[keys], seen[keys])
+                skipped[mode] = f"다른 기능({owner})에 쓴 조합이에요"
             continue
-        seen.add(combo)
+        seen[keys] = mode
         yield mode, combo
 
 
 def duplicate_hotkey(hotkeys: dict) -> str:
     """두 모드가 같은 비어 있지 않은 조합을 쓰면 그 조합을, 없으면 빈 문자열."""
-    seen = set()
-    for _mode, combo in hotkeys.items():
-        combo = (combo or "").strip()
-        if not combo:
-            continue
-        if combo in seen:
-            return combo
-        seen.add(combo)
-    return ""
+    skipped = {}
+    for _binding in iter_hotkey_bindings(hotkeys, skipped):
+        pass
+    return next((str(hotkeys[mode]).strip() for mode in skipped), "")
+
+
+def hotkey_failure_text(hotkeys: dict, failed: dict) -> str:
+    """등록하지 못한 단축키(HotkeyManager.failed)를 이유별로 모은 안내. 없으면 빈 문자열."""
+    by_reason = {}
+    for mode, label in HOTKEY_LABELS:
+        if mode in failed:
+            by_reason.setdefault(failed[mode], []).append(f"{label} {hotkey_label(hotkeys.get(mode))}")
+    if not by_reason:
+        return ""
+    return "\n".join(["지금 쓸 수 없는 단축키가 있어요. 설정에서 다른 조합으로 바꾸거나 비워 주세요.",
+                      *(f"· {', '.join(names)}: {why}." for why, names in by_reason.items())])
 
 
 def _import_ocr_modules() -> dict:
@@ -3816,7 +3904,7 @@ class PinWindow(QWidget):
         self._drag = None
         self._toast = None
         self._ocr_running = False
-        self.release_hotkey = ""          # 클릭 통과를 끄는 전역 단축키 (표시용)
+        self.release_hotkey = ""          # 클릭 통과를 끄는 전역 단축키 (표시용. 쓸 수 없으면 빈 문자열)
         self.on_eyedropper = None         # 화면 스포이트. MainToolbar 가 연결
         self.on_ruler = None
         self.on_activated = None          # 이 핀을 맨 앞 핀으로 기록. MainToolbar 가 연결
@@ -3891,10 +3979,10 @@ class PinWindow(QWidget):
         if on and self._editing:
             self.end_markup()
         if on:
-            hint = format_hotkey(self.release_hotkey) or "단축키"
+            key = f" 또는 {hotkey_label(self.release_hotkey)} " if self.release_hotkey else ""
             self.show_toast(
                 "클릭 통과를 켰어요. 마우스가 핀 아래 창으로 전달돼요.\n"
-                f"끄려면 트레이의 '클릭 통과 해제' 또는 {hint} 를 눌러 주세요.",
+                f"끄려면 트레이의 '클릭 통과 해제'{key}를 눌러 주세요.",
                 msec=4200)
 
     def show_toast(self, text: str, msec: int = 1800) -> PinToast:
@@ -4516,55 +4604,170 @@ class PreviewPane(QWidget):
 
 
 # ---------------------------------------------------------------------------
-# 전역 단축키 (pynput — 실패해도 앱은 동작)
+# 전역 단축키 (Win32 RegisterHotKey — 실패해도 앱은 동작)
+#   · 키를 엿보는 훅이 아니라 조합을 Windows 에 등록한다. 등록한 조합은 앞에 있는 앱에 전달되지 않는다.
+#   · 어떤 키가 눌려 있는지는 Windows 가 판단한다. 앱이 따로 기억하지 않으므로, 잠금 화면에서 뗀
+#     Ctrl·Alt 가 눌린 채로 남아 글자 하나로 캡처가 뜨는 일이 없다.
+#   · WM_HOTKEY 는 단축키 전용의 보이지 않는 창(message-only)이 받는다. 메인 창을 숨겨도, 파일 대화상자
+#     같은 네이티브 창이 떠 있어도 온다. 다시 등록할 때는 창을 새로 만들어 늦게 온 옛 메시지를 버린다.
 # ---------------------------------------------------------------------------
+WM_HOTKEY = 0x0312
+ERROR_HOTKEY_ALREADY_REGISTERED = 1409
+
+if IS_WINDOWS:
+    _WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                                  wintypes.WPARAM, wintypes.LPARAM)
+
+    class _WNDCLASSW(ctypes.Structure):
+        _fields_ = [
+            ("style", wintypes.UINT), ("lpfnWndProc", _WNDPROC),
+            ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HANDLE),
+            ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HANDLE),
+            ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
+        ]
+
+    def _load_hotkey_api():
+        """단축키용 user32. ctypes.windll 과 나눠야 인수 형식을 정해도 다른 코드에 영향이 없고,
+        오류 번호(1409 등)를 get_last_error 로 정확히 읽는다."""
+        api = ctypes.WinDLL("user32", use_last_error=True)
+        for name, restype, *argtypes in (
+            ("RegisterClassW", wintypes.ATOM, ctypes.POINTER(_WNDCLASSW)),
+            ("CreateWindowExW", wintypes.HWND, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+             wintypes.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+             wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID),
+            ("DestroyWindow", wintypes.BOOL, wintypes.HWND),
+            ("IsWindow", wintypes.BOOL, wintypes.HWND),
+            ("DefWindowProcW", ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+             wintypes.WPARAM, wintypes.LPARAM),
+            ("RegisterHotKey", wintypes.BOOL, wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT),
+            ("UnregisterHotKey", wintypes.BOOL, wintypes.HWND, ctypes.c_int),
+        ):
+            fn = getattr(api, name)
+            fn.restype, fn.argtypes = restype, argtypes
+        return api
+
+    _hotkey_api = _load_hotkey_api()
+
+    @_WNDPROC
+    def _hotkey_wndproc(hwnd, msg, wparam, lparam):
+        if msg == WM_HOTKEY:
+            win = _HotkeyWindow.live.get(hwnd)
+            if win is not None:
+                try:
+                    win.on_hotkey(wparam)
+                except Exception as exc:              # 콜백 밖으로 나간 예외는 ctypes 가 삼킨다
+                    _log_exc("hotkey", exc)
+            return 0
+        return _hotkey_api.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    class _HotkeyWindow:
+        """WM_HOTKEY 를 받는 보이지 않는 창. 만든 스레드(메인)에서만 등록하고 없앤다."""
+        CLASS_NAME = "PinCaptureHotkeyWindow"
+        HWND_MESSAGE = -3                             # 부모로 주면 화면에 없고 메시지만 받는 창이 된다
+        MOD_NOREPEAT = 0x4000                         # 누르고 있어도 한 번만 온다
+        live = {}                                     # HWND → _HotkeyWindow
+        _class_ready = False
+
+        def __init__(self, on_hotkey):
+            self.on_hotkey = on_hotkey                # 등록 번호를 받는 함수
+            self._ids = []
+            cls = type(self)
+            if not cls._class_ready:
+                wc = _WNDCLASSW(lpfnWndProc=_hotkey_wndproc, lpszClassName=self.CLASS_NAME)
+                if not _hotkey_api.RegisterClassW(ctypes.byref(wc)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                cls._class_ready = True
+            self.hwnd = _hotkey_api.CreateWindowExW(0, self.CLASS_NAME, None, 0, 0, 0, 0, 0,
+                                                    self.HWND_MESSAGE, None, None, None)
+            if not self.hwnd:
+                raise ctypes.WinError(ctypes.get_last_error())
+            self.live[self.hwnd] = self
+
+        def register(self, hotkey_id: int, mods: int, vk: int) -> int:
+            """0 이면 등록됨. 아니면 Windows 오류 번호."""
+            if _hotkey_api.RegisterHotKey(self.hwnd, hotkey_id, mods | self.MOD_NOREPEAT, vk):
+                self._ids.append(hotkey_id)
+                return 0
+            return ctypes.get_last_error() or -1
+
+        def is_alive(self) -> bool:
+            return bool(self.hwnd and _hotkey_api.IsWindow(self.hwnd))
+
+        def close(self) -> None:
+            hwnd, self.hwnd = self.hwnd, None
+            if not hwnd:
+                return
+            for hotkey_id in self._ids:
+                _hotkey_api.UnregisterHotKey(hwnd, hotkey_id)
+            _hotkey_api.DestroyWindow(hwnd)
+            self.live.pop(hwnd, None)
+else:
+    _HotkeyWindow = None
+
+
 class HotkeyManager(QObject):
     triggered = Signal(str)   # region | window | full | pin | reopen_pin | clickthrough | markup | eyedropper | ruler
 
     def __init__(self):
         super().__init__()
-        self._listener = None
-        self.available = False
-        self.error = ""
+        self._listener = None     # _HotkeyWindow. 등록한 단축키가 하나도 없으면 None
+        self._modes = {}          # 등록 번호 → 모드
+        self.failed = {}          # 모드 → 쓸 수 없는 이유 (설정 창·빠른 안내·알림이 보여 줌)
+        self.available = False    # 단축키가 하나라도 되는지. 모두 비워 둔 것은 안 되는 게 아니라서 True
+        self.error = ""           # 로그·자가 점검용 요약
 
     def restart(self, hotkeys: dict):
+        """앞서 등록한 것을 풀고 다시 등록한다. 하나가 실패해도 나머지는 등록한다."""
         self.stop()
-        try:
-            from pynput import keyboard
-        except Exception as e:
-            self.available = False
-            self.error = f"pynput 사용 불가: {e}"
+        self.failed, self.available, self.error = {}, False, ""
+        if _HotkeyWindow is None:
+            self.error = "전역 단축키는 Windows에서만 쓸 수 있어요"
             print(f"[hotkey] {self.error}")
             return
-        mapping = {}
-        for mode, combo in iter_hotkey_bindings(hotkeys):
+        known = {mode: combo for mode, combo in hotkeys.items() if mode in DEFAULTS["hotkeys"]}
+        wanted = []
+        for mode, combo in iter_hotkey_bindings(known, self.failed):
             try:
-                keyboard.HotKey.parse(combo)
-            except Exception as e:
-                print(f"[hotkey] '{combo}' 형식 오류, 건너뜀: {e}")
-                continue
-            mapping[combo] = (lambda m=mode: self.triggered.emit(m))
-        if not mapping:
-            self.available = False
-            return
+                wanted.append((mode, *parse_hotkey(combo)))
+            except ValueError as exc:
+                self.failed[mode] = str(exc)
+        if wanted:
+            self._register(wanted)
+        self.available = bool(self._modes) or not self.failed
+        self.error = "; ".join(f"{mode} {known[mode]}: {why}" for mode, why in self.failed.items())
+        if self._modes or self.failed:
+            print(f"[hotkey] 등록 {len(self._modes)}개, 실패 {len(self.failed)}개"
+                  + (f" ({self.error})" if self.error else ""))
+
+    def _register(self, wanted: list):
         try:
-            self._listener = keyboard.GlobalHotKeys(mapping)
-            self._listener.daemon = True
-            self._listener.start()
-            self.available = True
-            self.error = ""
-        except Exception as e:
-            self.available = False
-            self.error = str(e)
-            print(f"[hotkey] 등록 실패: {e}")
+            self._listener = _HotkeyWindow(self._on_message)
+        except Exception as exc:
+            _log_exc("hotkey", exc, "단축키 창을 만들지 못함")
+            self.failed.update((mode, "단축키를 받을 창을 만들지 못했어요") for mode, _mods, _vk in wanted)
+            return
+        for hotkey_id, (mode, mods, vk) in enumerate(wanted, 1):
+            code = self._listener.register(hotkey_id, mods, vk)
+            if code == 0:
+                self._modes[hotkey_id] = mode
+            elif code == ERROR_HOTKEY_ALREADY_REGISTERED:
+                self.failed[mode] = "다른 프로그램이나 Windows가 이미 쓰고 있어요"
+            else:
+                self.failed[mode] = f"Windows가 등록하지 못했어요 (오류 {code})"
+        if not self._modes:
+            self.stop()
+
+    def _on_message(self, hotkey_id: int):
+        mode = self._modes.get(hotkey_id)
+        if mode:
+            self.triggered.emit(mode)
 
     def stop(self):
-        if self._listener is not None:
-            try:
-                self._listener.stop()
-            except Exception:
-                pass
-            self._listener = None
+        listener, self._listener = self._listener, None
+        self._modes = {}
+        if listener is not None:
+            listener.close()
 
 
 # ---------------------------------------------------------------------------
@@ -4692,14 +4895,13 @@ if IS_WINDOWS:
         막고 작업 표시줄만 깜빡이게 한다. 단계적으로 우회:
           1) 그냥 SetForegroundWindow
           2) 전경 창의 입력 스레드에 잠시 붙어서(AttachThreadInput) 전환
-          3) Alt 키를 누른 상태로 전환하고 놓기 (놓는 입력은 이미 전경이 된 우리 창으로 감)
-          4) 그래도 안 되면 TOPMOST 켰다 끄기로 화면 맨 앞에라도 두고 작업 표시줄 깜빡임"""
+          3) 그래도 안 되면 TOPMOST 켰다 끄기로 화면 맨 앞에라도 두고 작업 표시줄 깜빡임
+        Alt 키를 대신 눌러 주는 방법은 쓰지 않는다. 다른 앱에 Alt 가 들어가고 단축키로도 읽힌다."""
         if QGuiApplication.platformName() != "windows":
             return False          # offscreen 등: winId 가 실제 HWND 가 아니므로 Win32 에 넘기지 않음
         u = _ct.windll.user32
         k = _ct.windll.kernel32
         h = _wt.HWND(hwnd)
-        VK_MENU, KEYEVENTF_KEYUP = 0x12, 0x0002
 
         def is_fg() -> bool:
             return u.GetForegroundWindow() == hwnd
@@ -4729,16 +4931,7 @@ if IS_WINDOWS:
             if is_fg():
                 return True
 
-            u.keybd_event(VK_MENU, 0, 0, 0)                         # 3)
-            try:
-                u.BringWindowToTop(h)
-                u.SetForegroundWindow(h)
-            finally:
-                u.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
-            if is_fg():
-                return True
-
-            flags = 0x0001 | 0x0002 | 0x0010                        # 4) SWP_NOSIZE|NOMOVE|NOACTIVATE
+            flags = 0x0001 | 0x0002 | 0x0010                        # 3) SWP_NOSIZE|NOMOVE|NOACTIVATE
             u.SetWindowPos(h, _wt.HWND(-1), 0, 0, 0, 0, flags)      # HWND_TOPMOST
             u.SetWindowPos(h, _wt.HWND(-2), 0, 0, 0, 0, flags)      # HWND_NOTOPMOST
             print(f"[window] 전경 전환 안 됨: fg={fg} fg_tid={fg_tid} attached={attached} "
@@ -4829,10 +5022,17 @@ def _muted(text: str) -> QLabel:
     return lab
 
 
+def _warning(text: str) -> QLabel:
+    """고쳐야 할 것을 알리는 글."""
+    lab = _muted(text)
+    lab.setStyleSheet(f"color:{WARN}; font-weight: 400;")
+    return lab
+
+
 class WelcomeDialog(QDialog):
     """단축키와 핀 사용법. 첫 실행에 한 번, 그 뒤엔 메뉴에서만 연다."""
 
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, hotkey_failed: "dict | None" = None):
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} 빠른 안내")
         self.setWindowIcon(make_app_icon())
@@ -4849,11 +5049,14 @@ class WelcomeDialog(QDialog):
             "화면을 찍어 저장하고, 필요한 부분은 다른 창 위에 핀으로 남겨 둘 수 있어요. "
             "이 안내는 처음 한 번만 자동으로 열리고, 트레이 메뉴의 빠른 안내에서 언제든 다시 볼 수 있어요."
         ))
+        hk = cfg.get("hotkeys") or {}
+        trouble = hotkey_failure_text(hk, hotkey_failed or {})
+        if trouble:
+            v.addWidget(_warning(trouble))
 
         g = QGroupBox("단축키")
         gv = QVBoxLayout(g)
         gv.setSpacing(8)
-        hk = cfg.get("hotkeys") or {}
         for mode, label, desc in _WELCOME_MODES:
             line = QLabel(f"{label}    {hotkey_label(hk.get(mode, DEFAULTS['hotkeys'].get(mode, '')))}")
             line.setStyleSheet("font-weight: 700;")
@@ -4925,7 +5128,7 @@ class AboutDialog(QDialog):
         ))
         notices = QPushButton("서드파티 고지 열기")
         notices.setCursor(Qt.CursorShape.PointingHandCursor)
-        notices.setToolTip("Qt, pynput 등 설치본에 포함된 오픈소스 고지를 열어요.")
+        notices.setToolTip("Qt 등 설치본에 포함된 오픈소스 고지를 열어요.")
         notices.clicked.connect(self._open_notices)
         lv.addWidget(notices, alignment=Qt.AlignmentFlag.AlignLeft)
         v.addWidget(lic)
@@ -4964,7 +5167,8 @@ class AboutDialog(QDialog):
 # 설정 창
 # ---------------------------------------------------------------------------
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, hotkey_ok: bool, parent=None):
+    def __init__(self, cfg: dict, hotkey_ok: bool, parent=None, hotkey_failed: "dict | None" = None):
+        """hotkey_failed 는 HotkeyManager.failed. 어느 단축키가 왜 안 되는지 적고 그 칸에 테두리를 두른다."""
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} 설정")
         self.setWindowIcon(make_app_icon())
@@ -5082,26 +5286,33 @@ class SettingsDialog(QDialog):
         cols.addLayout(right, 1)
         v.addLayout(cols)
 
-        g3 = QGroupBox("전역 단축키" + ("" if hotkey_ok else "  (현재 사용 불가)"))
+        failed = hotkey_failed or {}
+        g3 = QGroupBox("전역 단축키" + ("" if hotkey_ok or failed else "  (현재 사용 불가)"))
         grid = QGridLayout(g3)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
+        trouble = hotkey_failure_text(cfg["hotkeys"], failed)
+        if trouble:
+            grid.addWidget(_warning(trouble), 0, 0, 1, 4)
         self.ed_hk = {}
-        labels = (("region", "영역 지정"), ("window", "창 캡처"),
-                  ("full", "전체 화면"), ("pin", "핀 고정"),
-                  ("reopen_pin", "최근 핀 다시 열기"), ("clickthrough", "클릭 통과 해제"),
-                  ("markup", "핀 표시"), ("eyedropper", "스포이트"),
-                  ("ruler", "자"))
-        for i, (mode, label) in enumerate(labels):
-            ed = QLineEdit(cfg["hotkeys"].get(mode, ""))
+        for i, (mode, label) in enumerate(HOTKEY_LABELS):
+            combo = str(cfg["hotkeys"].get(mode) or "")
+            ed = QLineEdit(combo)
             ed.setPlaceholderText("비우면 사용 안 함")
             ed.setToolTip("예: <ctrl>+<alt>+a")
+            if mode in failed:
+                # 등록해 본 조합에만 두른다. 다른 조합을 적으면 아직 모르는 것이라 지운다
+                mark = f"border-color: {WARN};"
+                ed.setStyleSheet(mark)
+                ed.textChanged.connect(
+                    lambda text, e=ed, tried=combo, css=mark: e.setStyleSheet(css if text == tried else ""))
             self.ed_hk[mode] = ed
-            grid.addWidget(QLabel(label), i // 2, (i % 2) * 2)
-            grid.addWidget(ed, i // 2, (i % 2) * 2 + 1)
-        tip_row = (len(labels) + 1) // 2
-        tip = _muted("형식은 <ctrl>+<alt>+a, <print_screen> 이에요. 비우면 그 단축키를 쓰지 않아요. "
-                     "다른 프로그램과 겹치면 여기 조합을 바꿔 주세요.")
+            grid.addWidget(QLabel(label), i // 2 + 1, (i % 2) * 2)
+            grid.addWidget(ed, i // 2 + 1, (i % 2) * 2 + 1)
+        tip_row = (len(HOTKEY_LABELS) + 1) // 2 + 1
+        tip = _muted("형식은 <ctrl>+<alt>+a 예요. Ctrl+Alt+A로 적어도 돼요. 비우면 쓰지 않아요. 여기 적은 조합은 "
+                     "다른 앱에 전달되지 않아요. <print_screen>이 안 되면 Windows 설정의 접근성 → 키보드에서 "
+                     "화면 캡처 열기를 꺼 주세요.")
         grid.addWidget(tip, tip_row, 0, 1, 4)
         btn_reset = QPushButton("단축키를 기본값으로")
         btn_reset.setToolTip(
@@ -5159,21 +5370,15 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "바로가기", msg)
 
     def _accept(self):
-        # 단축키 형식 검증 (pynput 있을 때만)
-        try:
-            from pynput import keyboard
-            for mode, ed in self.ed_hk.items():
-                s = ed.text().strip()
-                if s:
-                    try:
-                        keyboard.HotKey.parse(s)
-                    except Exception:
-                        QMessageBox.warning(self, "단축키 형식 오류",
-                                            f"'{s}' 는 올바른 형식이 아니에요.\n예: <ctrl>+<alt>+a")
-                        return
-        except Exception:
-            pass
-        pending = {mode: ed.text().strip() for mode, ed in self.ed_hk.items()}
+        pending = {}
+        for mode, ed in self.ed_hk.items():
+            text = ed.text().strip()
+            try:
+                pending[mode] = normalize_hotkey(text) if text else ""
+            except ValueError as exc:
+                QMessageBox.warning(self, "단축키 형식 오류",
+                                    f"'{text}' 는 단축키로 쓸 수 없어요. {exc}.\n예: <ctrl>+<alt>+a")
+                return
         clash = duplicate_hotkey(pending)
         if clash:
             QMessageBox.warning(self, "단축키 겹침",
@@ -5192,8 +5397,7 @@ class SettingsDialog(QDialog):
         c["pin_autosave"] = self.ck_pin_save.isChecked()
         c["show_viewer_after_capture"] = self.ck_viewer.isChecked()
         c["recent_pin_limit"] = self.sp_recent.value()
-        for mode, ed in self.ed_hk.items():
-            c["hotkeys"][mode] = ed.text().strip()
+        c["hotkeys"].update(pending)
         self.accept()
 
 
@@ -5286,7 +5490,8 @@ class MainToolbar(QWidget):
 
         # 전역 단축키
         self.hotkeys = HotkeyManager()
-        self.hotkeys.triggered.connect(self._on_hotkey)
+        # 창 프로시저 안에서 온다. 거기서 바로 캡처하지 않고 이벤트 루프로 넘긴다
+        self.hotkeys.triggered.connect(self._on_hotkey, Qt.ConnectionType.QueuedConnection)
         self.hotkeys.restart(cfg["hotkeys"])
         self._update_tooltips()
 
@@ -5514,9 +5719,30 @@ class MainToolbar(QWidget):
         if not mode:
             return "단축키: 없음"
         combo = (self.cfg.get("hotkeys") or {}).get(mode, "")
-        if combo:
-            return f"단축키: {hotkey_label(combo)}"
-        return "단축키: 없음 (설정에서 지정할 수 있어요)"
+        if not combo:
+            return "단축키: 없음 (설정에서 지정할 수 있어요)"
+        hotkeys = getattr(self, "hotkeys", None)      # 화면을 만드는 동안에는 아직 없다
+        why = hotkeys.failed.get(mode) if hotkeys is not None else None
+        return f"단축키: {hotkey_label(combo)}" + (f" (지금 쓸 수 없어요. {why})" if why else "")
+
+    def _release_hotkey(self) -> str:
+        """클릭 통과를 끄는 단축키. 등록하지 못했으면 빈 문자열 (핀 안내가 안 되는 키를 알려 주지 않게)."""
+        if "clickthrough" in self.hotkeys.failed:
+            return ""
+        return self.cfg.get("hotkeys", {}).get("clickthrough", "")
+
+    def _restart_hotkeys(self) -> None:
+        """단축키를 다시 등록하고, 핀 안내와 툴팁을 그 결과에 맞춘다."""
+        self.hotkeys.restart(self.cfg["hotkeys"])
+        for pin in self._pins:
+            pin.release_hotkey = self._release_hotkey()
+        self._update_tooltips()
+
+    def announce_hotkey_failures(self) -> None:
+        """등록하지 못한 단축키가 있으면 어느 것이 왜 안 되는지 알린다."""
+        text = hotkey_failure_text(self.cfg.get("hotkeys") or {}, self.hotkeys.failed)
+        if text:
+            self._show_notice(text, msec=6000)
 
     def _update_tooltips(self):
         hk_tips = (
@@ -5723,7 +5949,7 @@ class MainToolbar(QWidget):
             return
         self._welcome_open = True
         try:
-            WelcomeDialog(self.cfg, self).exec()
+            WelcomeDialog(self.cfg, self, hotkey_failed=self.hotkeys.failed).exec()
         finally:
             self._welcome_open = False
             self.cfg["welcome_seen"] = True
@@ -6269,7 +6495,7 @@ class MainToolbar(QWidget):
         if dpr is None:
             dpr = scr.devicePixelRatio() if scr is not None else 1.0
         pin = PinWindow(img, dpr=dpr)
-        pin.release_hotkey = self.cfg.get("hotkeys", {}).get("clickthrough", "")
+        pin.release_hotkey = self._release_hotkey()
         pin.on_eyedropper = lambda: self.start_inspect("eyedropper")
         pin.on_ruler = lambda: self.start_inspect("ruler")
         pin.on_activated = lambda p=pin: self._note_front_pin(p)
@@ -6534,15 +6760,14 @@ class MainToolbar(QWidget):
 
     # ---------- 설정 ----------
     def open_settings(self):
-        dlg = SettingsDialog(self.cfg, self.hotkeys.available)
+        if self.hotkeys.failed:
+            self._restart_hotkeys()      # 그사이 다른 프로그램이 그 조합을 놓았을 수 있다
+        dlg = SettingsDialog(self.cfg, self.hotkeys.available, hotkey_failed=self.hotkeys.failed)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             save_config(self.cfg)
             self._recent.set_limit(self.cfg.get("recent_pin_limit", 10))
-            hint = self.cfg.get("hotkeys", {}).get("clickthrough", "")
-            for pin in self._pins:
-                pin.release_hotkey = hint
-            self.hotkeys.restart(self.cfg["hotkeys"])
-            self._update_tooltips()
+            self._restart_hotkeys()
+            self.announce_hotkey_failures()
 
 
 # ---------------------------------------------------------------------------
@@ -6589,11 +6814,11 @@ def run_selftest() -> int:
     grab(tb, "main", size=(1080, 720))
 
     # 2) 설정 창
-    dlg = SettingsDialog(cfg, hotkey_ok=tb.hotkeys.available)
+    dlg = SettingsDialog(cfg, hotkey_ok=tb.hotkeys.available, hotkey_failed=tb.hotkeys.failed)
     dlg.adjustSize()
     grab(dlg, "settings")
 
-    welcome = WelcomeDialog(cfg)
+    welcome = WelcomeDialog(cfg, hotkey_failed=tb.hotkeys.failed)
     welcome.adjustSize()
     grab(welcome, "welcome")
     about = AboutDialog()
@@ -6771,7 +6996,9 @@ def main() -> int:
         toolbar.show()
     if should_auto_welcome(cfg, args.tray, toolbar._tray is not None):
         # 첫 실행에만. --tray(자동 실행)에서는 띄우지 않아 로그인을 끊지 않는다.
-        QTimer.singleShot(400, toolbar.show_welcome)
+        QTimer.singleShot(400, toolbar.show_welcome)      # 안 되는 단축키도 이 안내에 나온다
+    else:
+        QTimer.singleShot(800, toolbar.announce_hotkey_failures)
 
     for flag, mode in [(args.region, "region"), (args.window, "window"),
                        (args.full, "full"), (args.pin, "pin")]:

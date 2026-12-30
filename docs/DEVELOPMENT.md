@@ -19,7 +19,7 @@ py -3.13 pincapture.py          # 콘솔에 오류가 보여요
 pyw -3.13 pincapture.py         # 콘솔 없이. 오류는 로그와 메시지 박스로만 보여요
 ```
 
-- pynput이 없어도 앱은 떠요. 단축키만 꺼지고, 설정 창의 단축키 그룹 제목에 "(현재 사용 불가)"가 붙어요. 로그에는 `[hotkey] pynput 사용 불가` 줄이 남아요.
+- Windows가 아니어도 앱은 떠요(시험용). 단축키만 꺼지고, 설정 창의 단축키 그룹 제목에 "(현재 사용 불가)"가 붙어요. 로그에는 `[hotkey] 전역 단축키는 Windows에서만 쓸 수 있어요` 줄이 남아요.
 - 설치판(EXE)과 소스 실행판은 같은 설정 폴더(`~/.pincapture`), 같은 실행 감지 뮤텍스(`PinCaptureRunning`), 같은 단일 인스턴스 파이프를 써요. 그래서 서로를 "이미 실행 중"으로 봐요.
   - 소스 실행판이 떠 있을 때 설치판을 실행하면 소스 실행판 창이 앞으로 와요.
   - 처음 설치할 때는 설치 폴더에 EXE가 없어 `--quit`을 보낼 수 없고, `taskkill` 대상도 `PinCapture.exe`뿐이에요. 그래서 설치 프로그램이 "실행 중이라 설치할 수 없습니다"라고 안내해요. 트레이에서 먼저 종료하세요.
@@ -47,9 +47,9 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 - 명령은 항상 `py -3.13`처럼 버전을 지정해요. 설치된 목록은 `py -0p`로 봐요.
 - **자동 재실행**: 소스 실행에서 `import PySide6`가 실패하면 앱이 스스로 다른 Python을 찾아요(`_handle_missing_deps`, `_find_python_with_deps`).
   1. 후보를 이 순서로 모아요: `py -0p` 목록 → `%ProgramData%\Miniconda3`·`Anaconda3` → `~\miniconda3`·`~\anaconda3` → `%LOCALAPPDATA%\Programs\Python\Python3*`(폴더 이름의 문자열 역순이라, 섞여 있으면 `Python39`가 `Python313`보다 먼저). 지금 실행 중인 Python은 빼요.
-  2. `PySide6`와 `pynput`이 둘 다 있는 Python을 먼저 고르고, 없으면 `PySide6`만 있는 Python을 골라요.
+  2. `PySide6`를 불러올 수 있는 첫 Python을 골라요.
   3. 같은 인수로 다시 실행하고 `PINCAP_REEXEC=1`을 붙여 무한 반복을 막아요. 콘솔 없이 실행됐다면 `pythonw.exe`를 써요.
-  4. 하나도 없으면 `"<그 Python>" -m pip install PySide6 pynput` 명령을 메시지 박스로 알려 줘요. 개발 환경에서는 버전이 고정된 `-r requirements.txt` 설치를 권해요.
+  4. 하나도 없으면 `"<그 Python>" -m pip install PySide6` 명령을 메시지 박스로 알려 줘요. 개발 환경에서는 버전이 고정된 `-r requirements.txt` 설치를 권해요.
   - 진행 상황은 로그의 `[deps]` 줄에 남아요. EXE는 이 과정을 거치지 않고 "구성 요소를 불러오지 못했습니다"를 안내해요.
 - 소스 실행판 바로가기는 **만든 순간의 Python**(`sys.executable` 옆의 `pythonw.exe`)과 `pincapture.py`의 절대 경로를 기억해요. Python을 바꿨거나 파일을 옮겼다면 바로가기를 다시 만들어요(4장). 소유자의 바로가기가 저장소 루트의 `pincapture.py`를 가리키는 것도 이 때문이에요.
 
@@ -66,7 +66,7 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 손으로 `config.json`을 고칠 때 주의할 점:
 - 앱을 끄고 고쳐요. 실행 중이면 창을 숨기거나 종료할 때 앱이 덮어써요.
 - **BOM 없는 UTF-8**로 저장해요. BOM이 있거나 JSON 문법이 틀리면 읽기에 실패하고(`[config] 읽기 실패, 기본값 사용`), 시작하면서 기본값으로 파일을 **덮어써요**.
-- 단축키는 pynput 형식이에요: `<ctrl>+<alt>+a`, `<ctrl>+<shift>+s`, `<print_screen>`. 빈 문자열이면 그 단축키를 쓰지 않아요. 형식이 틀린 항목은 건너뛰고 로그에 `[hotkey] '...' 형식 오류`를 남겨요.
+- 단축키는 `<ctrl>+<alt>+a`, `<ctrl>+<shift>+s`, `<print_screen>`처럼 적어요. `Ctrl+Alt+A`도 읽어요. 빈 문자열이면 그 단축키를 쓰지 않아요. 형식이 틀린 항목은 건너뛰고, 이유를 로그의 `[hotkey]` 줄과 설정 창에 보여 줘요.
 
 ## 4. 바로가기: 앱 설정 버튼과 설치 프로그램
 
@@ -96,7 +96,7 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
 | 접두어 | 내용 |
 |---|---|
 | `[deps]` | PySide6를 찾지 못함, 다른 Python으로 재실행 |
-| `[hotkey]` | pynput 사용 불가, 단축키 형식 오류, 등록 실패 |
+| `[hotkey]` | 등록한 단축키 수, 등록하지 못한 단축키와 이유(형식 오류, 이미 쓰는 조합) |
 | `[capture]` | 화면 캡처 차단 감지 |
 | `[window]` | 캡처 후 창을 앞으로 가져오지 못함 |
 | `[singleton]` | 다른 실행에서 신호를 받음, `listen` 실패 |
@@ -120,14 +120,15 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
 
 ### 단축키가 안 먹어요
 
-- 설정 창의 단축키 그룹 제목과 로그의 `[hotkey]` 줄을 먼저 봐요.
-- **관리자 권한 창이 앞에 있을 때**: Windows의 권한 분리(UIPI) 때문에, 일반 권한으로 실행된 핀캡처의 키보드 훅(pynput)에는 관리자 권한 창으로 가는 입력이 오지 않아요. 이때는 핀캡처 창이나 트레이 메뉴로 캡처해요. 핀캡처를 관리자 권한으로 실행할 수도 있지만, 그러면 설치 프로그램이 앱을 닫지 못하니 업데이트 전에 직접 종료해야 해요. `RegisterHotKey`로 바꿀지는 소유자 결정 대기 항목이에요.
-- **다른 프로그램과 겹칠 때**(카카오톡 등): pynput은 키를 가로채지 않아서 두 프로그램이 모두 반응할 수 있어요. 설정에서 다른 조합으로 바꿔요.
-- 단축키는 자동으로 시험할 수 없어요. pynput이 프로그램이 보낸 키 입력을 무시하기 때문이에요. 실제 키보드로 확인해요.
+- 설정 창의 전역 단축키에 지금 쓸 수 없는 단축키와 이유가 나와요. 로그의 `[hotkey]` 줄에도 있어요.
+- **다른 프로그램과 겹칠 때**(카카오톡 등): 조합은 먼저 등록한 프로그램이 가져요. 핀캡처가 늦으면 "다른 프로그램이나 Windows가 이미 쓰고 있어요"(Windows 오류 1409)가 나와요. 다른 조합으로 바꾸거나, 그 프로그램을 끈 뒤 설정 창을 다시 열어요. 설정 창을 열 때 실패한 단축키를 다시 등록해 봐요.
+- **다른 앱에서 그 조합이 안 먹을 때**: 핀캡처에 등록한 조합은 앞에 있는 앱에 전달되지 않아요. 그 앱에서 써야 하면 핀캡처 설정에서 바꾸거나 비워요.
+- **관리자 권한 창이 앞에 있을 때** 단축키가 듣지 않으면 핀캡처 창이나 트레이 메뉴로 캡처해요. 핀캡처를 관리자 권한으로 실행할 수도 있지만, 그러면 설치 프로그램이 앱을 닫지 못하니 업데이트 전에 직접 종료해야 해요.
+- **시험**은 `tests/test_hotkeys.py`예요. 등록과 `WM_HOTKEY`는 Windows에서만 돌아요. 실제 키를 누르는 시험은 창을 앞으로 띄우고 키보드를 쓰기 때문에 GitHub 자동 빌드에서만 돌아요(`CI` 환경 변수).
 
 ### 캡처 후 창이 앞으로 안 와요
 
-Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가져오는 것을 막아요. `force_foreground`는 `SetForegroundWindow` → `AttachThreadInput` → Alt 키 → TOPMOST 순서로 시도해요. 모두 실패하면 로그에 `[window] 전경 전환 안 됨: ...`이 남아요. Qt 플랫폼이 `windows`가 아니면(offscreen) 아무것도 하지 않아요.
+Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가져오는 것을 막아요. `force_foreground`는 `SetForegroundWindow` → `AttachThreadInput` → TOPMOST 순서로 시도해요. 모두 실패하면 로그에 `[window] 전경 전환 안 됨: ...`이 남아요. Qt 플랫폼이 `windows`가 아니면(offscreen) 아무것도 하지 않아요.
 
 ### 실행하자마자 꺼져요
 
