@@ -1,0 +1,97 @@
+"""Another program, for test_hotkeys.py on the Windows build machine. It was running before PinCapture.
+
+It shows a plain window and presses real keys, so nothing else should start it. It reads one command per
+line on stdin and answers each with one JSON line:
+  front               click the window to the front, as a user would   -> true when it is in front
+  register MODS KEY   take a combo with RegisterHotKey                -> the error code, 0 when it is ours
+  press KEY...        hold the keys in order, the last one long enough to repeat, then let go
+                      -> what this program got: {"hotkeys": count, "keys": [...], "menu": opened by Alt alone}
+Created: 2026-12-30 by Claude Code
+"""
+import ctypes
+import json
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import pincapture as pc                                              # noqa: E402  (its Win32 declarations)
+
+user32 = ctypes.WinDLL("user32")
+hotkeys, keys, menus = [], [], []
+
+
+@pc._WNDPROC
+def on_message(hwnd, msg, wparam, lparam):
+    if msg in (0x0100, 0x0104):                                      # WM_KEYDOWN, WM_SYSKEYDOWN
+        keys.append(wparam)
+    elif msg == 0x0112:                                              # WM_SYSCOMMAND
+        menus.append(wparam)
+        return 0
+    return pc._hotkey_api.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+
+def pump(ms):
+    """Handle this program's own messages for a while."""
+    msg, end = pc.wintypes.MSG(), time.monotonic() + ms / 1000
+    while time.monotonic() < end:
+        while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            user32.DispatchMessageW(ctypes.byref(msg))
+        time.sleep(0.005)
+
+
+def key(vk, up=False):
+    user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), 2 if up else 0, 0)
+    pump(30)
+
+
+def front():
+    user32.SetCursorPos(200, 200)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)
+    deadline = time.monotonic() + 5
+    while user32.GetForegroundWindow() != window and time.monotonic() < deadline:
+        pump(50)
+    return user32.GetForegroundWindow() == window
+
+
+def press(*vks):
+    for got in (hotkeys, keys, menus):
+        got.clear()
+    try:
+        for vk in vks[:-1] + vks[-1:] * 4:
+            key(vk)
+    finally:
+        for vk in reversed(vks):
+            key(vk, up=True)
+    pump(100)
+    return {"hotkeys": len(hotkeys), "keys": keys, "menu": bool(menus)}
+
+
+window_class = pc._WNDCLASSW(lpfnWndProc=on_message, lpszClassName="PinCaptureTestOtherProgram")
+pc._hotkey_api.RegisterClassW(ctypes.byref(window_class))
+window = pc._hotkey_api.CreateWindowExW(                             # WS_EX_TOPMOST, WS_POPUP | WS_VISIBLE
+    0x8, "PinCaptureTestOtherProgram", None, 0x90000000, 100, 100, 300, 200, None, None, None, None)
+holder = pc._HotkeyWindow(hotkeys.append)
+commands = {"front": front, "press": press, "register": lambda mods, vk: holder.register(mods * 256 + vk, mods, vk)}
+
+lines = queue.Queue()
+
+
+def read_stdin():
+    for line in sys.stdin:
+        lines.put(line)
+    lines.put("")                                                    # the test closed the pipe
+
+
+threading.Thread(target=read_stdin, daemon=True).start()
+while True:
+    pump(10)
+    if lines.empty():
+        continue
+    name, *numbers = lines.get().split() or [""]
+    if not name:
+        break
+    print(json.dumps(commands[name](*map(int, numbers))), flush=True)

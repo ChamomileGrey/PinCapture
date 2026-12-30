@@ -1,14 +1,20 @@
 """Global hotkeys (v0.10.5): reading combos, registering them, and saying which one fails and why.
 
 Most tests use a fake window and run everywhere. The Windows ones call the real RegisterHotKey, with
-combos nobody uses (Ctrl+Alt+Shift+F22..F24). The last test presses real keys, so it runs only on the
+combos nobody uses (Ctrl+Alt+Shift+F22..F24). The last three press real keys, so they run only on the
 Windows build machine (CI) and never on a developer's desktop.
 Created: 2026-12-30 by Claude Code
 """
 import ctypes
+import json
 import os
+import queue
+import subprocess
 import sys
+import threading
 import time
+import warnings
+from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QDialog, QGroupBox, QLabel, QMessageBox
@@ -92,9 +98,10 @@ def test_same_keys_written_differently_clash(pc):
 
 @pytest.fixture
 def fake(pc, monkeypatch):
-    """Replace the Win32 window. `taken` maps (mods, vk) to the error code Windows would return."""
+    """Replace the Win32 window. `taken` maps (mods, vk) to the error code Windows would return.
+    `hook_works` says whether the keyboard hook, which takes a combo from another program, can be set."""
     class FakeWindow:
-        taken, opened = {}, []
+        taken, opened, hook_works = {}, [], True
 
         def __init__(self, on_hotkey):
             self.on_hotkey, self.registered = on_hotkey, {}
@@ -105,6 +112,11 @@ def fake(pc, monkeypatch):
             if not code:
                 self.registered[hotkey_id] = (mods, vk)
             return code
+
+        def take_over(self, combos):
+            if self.hook_works:
+                self.registered.update({hotkey_id: keys for keys, hotkey_id in combos.items()})
+            return self.hook_works
 
         def is_alive(self):
             return self in self.opened
@@ -122,7 +134,30 @@ def fake(pc, monkeypatch):
     return FakeWindow
 
 
+def test_a_combo_another_program_registered_first_still_works(pc, fake):
+    fake.taken[pc.parse_hotkey("<ctrl>+<alt>+a")] = TAKEN
+    manager, fired = pc.HotkeyManager(), []
+    manager.triggered.connect(fired.append)
+    manager.restart(pc.DEFAULTS["hotkeys"])
+    assert (manager.shared, manager.failed, manager.error, manager.available) == (["region"], {}, "", True)
+    window, = fake.opened
+    window.press("<ctrl>+<alt>+a")
+    window.press("<ctrl>+<alt>+q")
+    assert fired == ["region", "pin"]
+    manager.restart({"region": "<ctrl>+<alt>+b"})
+    assert manager.shared == []
+
+
+def test_win_l_and_ctrl_alt_delete_stay_with_windows(pc, fake):
+    hotkeys = {"region": "<cmd>+l", "window": "<ctrl>+<alt>+<delete>"}
+    fake.taken.update((pc.parse_hotkey(combo), TAKEN) for combo in hotkeys.values())
+    manager = pc.HotkeyManager()
+    manager.restart(hotkeys)
+    assert set(manager.failed) == set(hotkeys) and manager.shared == []
+
+
 def test_one_taken_combo_does_not_stop_the_others(pc, fake):
+    fake.hook_works = False
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+a")] = TAKEN
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+f")] = 87
     manager, fired = pc.HotkeyManager(), []
@@ -165,6 +200,7 @@ def test_blank_hotkeys_are_not_a_failure(pc, fake):
 
 
 def test_nothing_registered_leaves_no_window(pc, fake):
+    fake.hook_works = False
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+a")] = TAKEN
     manager = pc.HotkeyManager()
     manager.restart({"region": "<ctrl>+<alt>+a", "someone_elses_key": "<ctrl>+<alt>+z"})
@@ -190,6 +226,68 @@ def test_app_survives_when_the_window_cannot_be_made(pc, monkeypatch):
     assert manager.available is False
 
 
+# --- deciding which keys the hook takes -------------------------------------------------------------
+
+class Keyboard:
+    """Keys on their way through the hook. `passed` is what other programs still get: "A" down, "a" up."""
+
+    def __init__(self, pc, combo):
+        self.mods, self.now, self.fired, self.passed = 0, 0, [], []
+        self._filter = pc._HotkeyFilter({pc.parse_hotkey(combo): 7}, lambda: self.mods, self.fired.append)
+
+    def key(self, name, after_ms=30):
+        self.now += after_ms
+        if not self._filter.takes(ord(name.upper()), name.isupper(), self.now):
+            self.passed.append(name)
+
+
+def test_hook_takes_only_the_exact_combo_and_once_per_press(pc):
+    keyboard = Keyboard(pc, "<ctrl>+<alt>+a")
+    for mods in (0, CTRL, ALT, SHIFT, CTRL | ALT | SHIFT, CTRL | ALT | WIN):
+        keyboard.mods, keyboard.passed = mods, []
+        keyboard.key("A")
+        keyboard.key("a")
+        assert keyboard.passed == ["A", "a"], mods
+    keyboard.mods, keyboard.passed = CTRL | ALT, []
+    keyboard.key("B")
+    keyboard.key("b")
+    assert keyboard.passed == ["B", "b"] and keyboard.fired == []
+    for _press in range(2):
+        for _held in range(100):
+            keyboard.key("A")
+        keyboard.key("a")
+    assert keyboard.passed == ["B", "b"] and keyboard.fired == [7, 7]
+
+
+def test_hook_keeps_the_key_until_it_is_released(pc):
+    """Letting go of Ctrl and Alt first must not type the letter into the app in front."""
+    keyboard = Keyboard(pc, "<ctrl>+<alt>+a")
+    keyboard.mods = CTRL | ALT
+    keyboard.key("A")
+    keyboard.mods = 0
+    keyboard.key("A")                                                # still down, so it repeats
+    keyboard.key("a")
+    assert keyboard.passed == [] and keyboard.fired == [7]
+    keyboard.key("A")
+    keyboard.key("a")
+    assert keyboard.passed == ["A", "a"] and keyboard.fired == [7]
+
+
+def test_hook_never_believes_a_key_is_still_down(pc):
+    """Before 0.10.5 a key released on the lock screen stayed "down", and one letter started a capture."""
+    keyboard = Keyboard(pc, "<ctrl>+<alt>+a")
+    keyboard.mods = CTRL | ALT
+    keyboard.key("A")                                                # released where the hook cannot see it
+    keyboard.mods = 0
+    keyboard.key("A", after_ms=5000)
+    keyboard.key("a")
+    assert keyboard.passed == ["A", "a"] and keyboard.fired == [7]
+    keyboard.mods = CTRL | ALT
+    keyboard.key("A")
+    keyboard.key("A", after_ms=5000)                                 # and pressed again
+    assert keyboard.passed == ["A", "a"] and keyboard.fired == [7, 7, 7]
+
+
 # --- telling the user --------------------------------------------------------------------------------
 
 def _texts(widget):
@@ -213,7 +311,14 @@ def test_settings_name_the_failing_hotkey_and_mark_its_field(pc):
 
     fine = pc.SettingsDialog(cfg, hotkey_ok=True)
     assert _marked(pc, fine) == [] and not any("쓸 수 없는" in text for text in _texts(fine))
+    assert not any("핀캡처가 먼저" in text for text in _texts(fine))
     fine.close()
+
+    shared = pc.SettingsDialog(cfg, hotkey_ok=True, hotkey_shared=["region", "ruler"])
+    assert _marked(pc, shared) == [] and not any("쓸 수 없는" in text for text in _texts(shared))
+    assert any("영역 지정 Ctrl+Alt+A, 자 Ctrl+Alt+D: 다른 프로그램과 겹치지만 핀캡처가 먼저 받아요." in text
+               for text in _texts(shared))
+    shared.close()
 
     everything_failed = pc.SettingsDialog(cfg, hotkey_ok=False, hotkey_failed={"pin": "x"})
     not_windows = pc.SettingsDialog(cfg, hotkey_ok=False)
@@ -262,6 +367,7 @@ def test_settings_save_the_old_format_and_refuse_unusable_combos(pc, monkeypatch
 
 
 def test_guide_tooltip_and_notice_name_the_failing_hotkey(pc, toolbar, fake):
+    fake.hook_works = False
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+a")] = TAKEN
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+q")] = TAKEN
     toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"])
@@ -278,14 +384,16 @@ def test_guide_tooltip_and_notice_name_the_failing_hotkey(pc, toolbar, fake):
     assert notice in _texts(guide)
     guide.close()
 
-    fake.taken.clear()
+    fake.hook_works = True                                           # nothing to do for the user
     toolbar._restart_hotkeys()
     toolbar._last_notice = ""
     toolbar.announce_hotkey_failures()
     assert toolbar._last_notice == ""
+    assert toolbar._hotkey_line("region") == "단축키: Ctrl+Alt+A"
 
 
 def test_click_through_never_points_at_a_dead_hotkey(pc, toolbar, fake):
+    fake.hook_works = False
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+x")] = TAKEN
     toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"])
     toolbar._restart_hotkeys()
@@ -303,22 +411,24 @@ def test_click_through_never_points_at_a_dead_hotkey(pc, toolbar, fake):
     assert "'클릭 통과 해제' 또는 Ctrl+Alt+X 를 눌러" in pin._toast.label.text()
 
 
-def test_opening_settings_retries_what_failed(pc, toolbar, fake, monkeypatch):
+@pytest.mark.parametrize("hook_works, first", [(True, ([], True)), (False, (["region"], False))])
+def test_opening_settings_tries_a_clashing_combo_again(pc, toolbar, fake, monkeypatch, hook_works, first):
+    fake.hook_works = hook_works
     fake.taken[pc.parse_hotkey("<ctrl>+<alt>+a")] = TAKEN
     toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"])
     toolbar._restart_hotkeys()
     shown = []
 
     def cancel(dlg):
-        shown.append(_marked(pc, dlg))
+        shown.append((_marked(pc, dlg), any("핀캡처가 먼저" in text for text in _texts(dlg))))
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(pc.SettingsDialog, "exec", cancel)
     toolbar.open_settings()
     fake.taken.clear()                                               # the other program let go
     toolbar.open_settings()
-    assert shown == [["region"], []]
-    assert toolbar.hotkeys.failed == {}
+    assert shown == [first, ([], False)]
+    assert (toolbar.hotkeys.failed, toolbar.hotkeys.shared) == ({}, [])
 
 
 # --- the real thing -------------------------------------------------------------------------------------
@@ -333,8 +443,8 @@ def test_registering_the_same_combo_twice_gives_1409(pc):
         assert first.register(1, mods, vk) == 0
         assert second.register(1, mods, vk) == TAKEN
         manager.restart({"region": RARE, "window": "<ctrl>+<alt>+<shift>+<f23>"})
-        assert list(manager.failed) == ["region"]
-        assert "이미 쓰고 있어요" in manager.failed["region"]
+        assert (manager.shared, manager.failed) == (["region"], {})   # the hook takes it over
+        assert manager._listener.is_alive()
         first.close()
         assert not first.is_alive()
         assert second.register(1, mods, vk) == 0                     # closing gives the combo back
@@ -368,65 +478,101 @@ def test_wm_hotkey_message_starts_a_capture(pc, toolbar, monkeypatch):
     assert captured == ["pin", "region"]
 
 
-@pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"),
-                    reason="presses real keys; only on the Windows build machine")
-def test_front_window_never_gets_the_hotkey(pc, toolbar, monkeypatch):
+# Real keys, pressed by another program (tests/other_program.py) that is in front.
+VK_CONTROL, VK_ALT, VK_A = 0x11, 0x12, 0x41
+real_keys = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"),
+                               reason="presses real keys; only on the Windows build machine")
+
+
+@pytest.fixture
+def other_program():
+    """Send a command to that program and return its answer. Our own event loop keeps running meanwhile."""
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("other_program.py"))],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    answers = queue.Queue()
+    threading.Thread(target=lambda: [answers.put(line) for line in proc.stdout], daemon=True).start()
+
+    def ask(*command):
+        proc.stdin.write(" ".join(map(str, command)) + "\n")
+        proc.stdin.flush()
+        deadline = time.monotonic() + 30
+        while answers.empty() and time.monotonic() < deadline:
+            spin(20)
+        return json.loads(answers.get_nowait())
+
+    yield ask
+    proc.stdin.close()                                               # it quits when the pipe closes
+    proc.wait(10)
+
+
+@real_keys
+def test_front_window_never_gets_the_hotkey(pc, toolbar, other_program, monkeypatch):
     """The bug behind v0.10.5: Ctrl+Alt+A captured the screen and also reached the app in front."""
-    VK_CONTROL, VK_MENU, VK_A = 0x11, 0x12, 0x41
-    user32, downs, captured = ctypes.WinDLL("user32"), [], []
+    captured = []
     monkeypatch.setattr(toolbar, "capture", captured.append)
+    assert other_program("front"), "the other window did not come to the front"
+    assert VK_A in other_program("press", VK_CONTROL, VK_ALT, VK_A)["keys"]      # nothing registered yet
+    assert captured == []
 
-    @pc._WNDPROC
-    def front_proc(hwnd, msg, wparam, lparam):
-        if msg in (0x0100, 0x0104):                                  # WM_KEYDOWN, WM_SYSKEYDOWN
-            downs.append(wparam)
-        return pc._hotkey_api.DefWindowProcW(hwnd, msg, wparam, lparam)
+    toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"])
+    toolbar._restart_hotkeys()
+    assert (toolbar.hotkeys.failed, toolbar.hotkeys.shared) == ({}, [])
+    keys = other_program("press", VK_CONTROL, VK_ALT, VK_A)["keys"]
+    assert VK_CONTROL in keys and VK_ALT in keys                     # the window was listening
+    assert VK_A not in keys
+    assert captured == ["region"]                                    # once, however long it is held
 
-    def key(vk, up=False):
-        user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), 2 if up else 0, 0)
-        spin(30)
+    assert set(other_program("press", VK_A)["keys"]) == {VK_A}       # the letter alone is just a letter
+    assert captured == ["region"]
 
-    def press_ctrl_alt_a():
-        """Hold the keys long enough for the A to repeat, as a real press does."""
-        downs.clear()
+
+@real_keys
+def test_pincapture_comes_first_when_another_program_has_the_combo(pc, toolbar, other_program, monkeypatch):
+    captured = []
+    monkeypatch.setattr(toolbar, "capture", captured.append)
+    monkeypatch.setattr(pc._HotkeyHook, "REFRESH_MS", 100)           # renewed many times while keys are down
+    assert other_program("front")
+    assert other_program("register", CTRL | ALT, VK_A) == 0
+    assert other_program("register", ALT, VK_A) == 0
+    assert other_program("press", VK_CONTROL, VK_ALT, VK_A)["hotkeys"] > 0
+
+    toolbar.cfg["hotkeys"] = {"region": "<ctrl>+<alt>+a", "window": "<alt>+a", "full": "<ctrl>+<alt>+f"}
+    toolbar._restart_hotkeys()
+    assert (toolbar.hotkeys.failed, toolbar.hotkeys.shared) == ({}, ["region", "window"])
+    for combo, mode in [((VK_CONTROL, VK_ALT, VK_A), "region"), ((VK_ALT, VK_A), "window")] * 2:
         captured.clear()
-        key(VK_CONTROL)
-        key(VK_MENU)
-        for _repeat in range(4):
-            key(VK_A)
-        for vk in (VK_A, VK_MENU, VK_CONTROL):
-            key(vk, up=True)
-        spin(100)
+        got = other_program("press", *combo)
+        assert captured == [mode]
+        assert got["hotkeys"] == 0 and VK_A not in got["keys"] and VK_ALT in got["keys"]
+        assert not got["menu"]                                       # it saw Alt go down and up, and no A
+    captured.clear()
+    assert set(other_program("press", VK_A)["keys"]) == {VK_A}
+    assert captured == []
 
-    window_class = pc._WNDCLASSW(lpfnWndProc=front_proc, lpszClassName="PinCaptureTestFrontWindow")
-    assert pc._hotkey_api.RegisterClassW(ctypes.byref(window_class))
-    front = pc._hotkey_api.CreateWindowExW(                          # WS_EX_TOPMOST, WS_POPUP | WS_VISIBLE
-        0x8, "PinCaptureTestFrontWindow", None, 0x90000000, 100, 100, 300, 200, None, None, None, None)
+    toolbar.hotkeys.stop()                                           # what quitting does
+    assert other_program("press", VK_CONTROL, VK_ALT, VK_A)["hotkeys"] > 0
+    assert captured == []
+
+
+@real_keys
+def test_capture_screen_takes_the_keyboard_from_another_program(pc, other_program, monkeypatch):
+    """Windows lets a program with a registered hotkey come to the front. A key taken by the hook gives no
+    such right, and without the keyboard Esc would not close the capture screen."""
+    user32 = ctypes.WinDLL("user32")
+    monkeypatch.setattr(pc.QGuiApplication, "platformName", lambda: "windows")
+    host = pc._HotkeyWindow(print)                                   # registers the window class
+    ours = pc._hotkey_api.CreateWindowExW(0, host.CLASS_NAME, None, 0x90000000, 500, 100, 200, 150,
+                                          None, None, None, None)
     try:
-        user32.SetCursorPos(200, 200)                                # click it, as a user would
-        user32.mouse_event(0x0002, 0, 0, 0, 0)
-        user32.mouse_event(0x0004, 0, 0, 0, 0)
-        deadline = time.monotonic() + 5
-        while user32.GetForegroundWindow() != front and time.monotonic() < deadline:
-            spin(50)
-        assert user32.GetForegroundWindow() == front, "the test window did not come to the front"
-
-        press_ctrl_alt_a()                                           # nothing registered: it gets the A
-        assert VK_A in downs and captured == []
-
-        toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"])
-        toolbar._restart_hotkeys()
-        assert toolbar.hotkeys.failed == {}
-        press_ctrl_alt_a()
-        assert VK_CONTROL in downs and VK_MENU in downs              # the window was listening
-        assert VK_A not in downs
-        assert captured == ["region"]                                # once, however long it is held
-
-        downs.clear()
-        key(VK_A)                                                    # the letter alone is just a letter
-        key(VK_A, up=True)
-        assert downs == [VK_A] and captured == ["region"]
+        for _again in range(2):
+            assert other_program("front")
+            other_program("press", VK_A)                             # the last input went to that program
+            assert pc.force_foreground(ours) and user32.GetForegroundWindow() == ours
+        assert other_program("front")
+        other_program("press", VK_A)
+        user32.SetForegroundWindow(ours)
+        if user32.GetForegroundWindow() == ours:
+            warnings.warn("Windows allowed a plain SetForegroundWindow here, so this test proves nothing")
     finally:
-        for vk in (VK_A, VK_MENU, VK_CONTROL):
-            user32.keybd_event(vk, 0, 2, 0)
-        pc._hotkey_api.DestroyWindow(front)
+        pc._hotkey_api.DestroyWindow(ours)
+        host.close()

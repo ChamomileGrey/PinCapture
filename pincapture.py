@@ -40,8 +40,9 @@
 #                      다른 그림이면 맨 앞 핀을 알리고, 숨기거나 최소화하거나 없애면 도구를 닫음
 #   v0.10.5 2026-12-30 Claude Code — 전역 단축키를 pynput 키보드 훅에서 Win32 RegisterHotKey 로 교체.
 #                      누른 조합이 앞에 있는 앱에도 들어가던 문제, 잠금 화면을 거치면 수식키가 눌린
-#                      채로 남아 글자 하나로 캡처가 뜨던 문제. 등록하지 못한 단축키는 어느 것이 왜
-#                      안 되는지 설정 창·빠른 안내·알림에 보여 줌
+#                      채로 남아 글자 하나로 캡처가 뜨던 문제. 다른 프로그램이 먼저 등록한 조합은
+#                      그때만 키보드 훅으로 먼저 받음. 그래도 못 쓰는 단축키는 어느 것이 왜 안 되는지
+#                      설정 창·빠른 안내·알림에 보여 줌
 #   Created: 2026-08-04 by Claude via claude.ai / Modified: 2026-12-30 by Claude Code
 #   빌드: installer/build.py  (PyInstaller onedir + Inno Setup → PinCapture-Setup-<버전>.exe)
 """
@@ -75,6 +76,7 @@ import hashlib
 import argparse
 import datetime
 import tempfile
+import threading
 from pathlib import Path
 
 IS_WINDOWS = sys.platform == "win32"
@@ -1791,6 +1793,15 @@ def hotkey_failure_text(hotkeys: dict, failed: dict) -> str:
         return ""
     return "\n".join(["지금 쓸 수 없는 단축키가 있어요. 설정에서 다른 조합으로 바꾸거나 비워 주세요.",
                       *(f"· {', '.join(names)}: {why}." for why, names in by_reason.items())])
+
+
+def hotkey_shared_text(hotkeys: dict, shared: list) -> str:
+    """다른 프로그램과 겹치지만 먼저 받고 있는 단축키(HotkeyManager.shared) 안내. 없으면 빈 문자열."""
+    names = [f"{label} {hotkey_label(hotkeys.get(mode))}" for mode, label in HOTKEY_LABELS if mode in shared]
+    if not names:
+        return ""
+    return (f"{', '.join(names)}: 다른 프로그램과 겹치지만 핀캡처가 먼저 받아요. "
+            "관리자 권한 창이 앞에 있을 때만 그쪽이 받아요.")
 
 
 def _import_ocr_modules() -> dict:
@@ -4606,6 +4617,8 @@ class PreviewPane(QWidget):
 # ---------------------------------------------------------------------------
 # 전역 단축키 (Win32 RegisterHotKey — 실패해도 앱은 동작)
 #   · 키를 엿보는 훅이 아니라 조합을 Windows 에 등록한다. 등록한 조합은 앞에 있는 앱에 전달되지 않는다.
+#   · 다른 프로그램이 먼저 등록한 조합(오류 1409)이 있을 때만 키보드 훅을 켠다. 훅은 등록된 단축키보다
+#     먼저 불리므로, 그 조합을 핀캡처가 받고 아무에게도 넘기지 않는다. 핀캡처를 끄면 바로 그쪽으로 돌아간다.
 #   · 어떤 키가 눌려 있는지는 Windows 가 판단한다. 앱이 따로 기억하지 않으므로, 잠금 화면에서 뗀
 #     Ctrl·Alt 가 눌린 채로 남아 글자 하나로 캡처가 뜨는 일이 없다.
 #   · WM_HOTKEY 는 단축키 전용의 보이지 않는 창(message-only)이 받는다. 메인 창을 숨겨도, 파일 대화상자
@@ -4613,6 +4626,36 @@ class PreviewPane(QWidget):
 # ---------------------------------------------------------------------------
 WM_HOTKEY = 0x0312
 ERROR_HOTKEY_ALREADY_REGISTERED = 1409
+# Win+L 과 Ctrl+Alt+Delete 는 훅을 거치지 않고 Windows 가 처리한다. 먼저 받는다고 말하면 안 된다
+_HOTKEY_SYSTEM_ONLY = {(0x0008, 0x4C), (0x0002 | 0x0001, 0x2E)}
+
+
+class _HotkeyFilter:
+    """키보드 훅이 본 키를 가로챌지 정한다. combos: (수식키 비트, 가상 키 번호) → 등록 번호.
+    수식키는 그 키가 눌릴 때마다 mods_now 로 다시 묻는다. 따로 기억하면 잠금 화면에서 뗀 것을 놓친다."""
+    REPEAT_MS = 1500          # 누르고 있을 때 키가 반복되는 간격(처음 한 번은 1초까지)보다 길게
+
+    def __init__(self, combos: dict, mods_now, fire):
+        self._combos, self._mods_now, self._fire = combos, mods_now, fire
+        self._keys = {vk for _mods, vk in combos}
+        self._held = {}       # 가로챈 키 → 마지막으로 눌린 시각(ms). 뗄 때까지는 핀캡처의 키다
+
+    def takes(self, vk: int, down: bool, time_ms: int) -> bool:
+        """True 면 이 키를 다른 프로그램에 넘기지 않는다."""
+        if vk not in self._keys:
+            return False
+        last = self._held.pop(vk, None)
+        if not down:
+            return last is not None
+        # 뗀 것을 놓쳤어도(잠금 화면 등) 시간이 지났으면 새로 누른 것으로 본다
+        if last is None or time_ms - last > self.REPEAT_MS:
+            hotkey_id = self._combos.get((self._mods_now(), vk))
+            if hotkey_id is None:
+                return False
+            self._fire(hotkey_id)
+        self._held[vk] = time_ms
+        return True
+
 
 if IS_WINDOWS:
     _WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
@@ -4626,6 +4669,12 @@ if IS_WINDOWS:
             ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HANDLE),
             ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
         ]
+
+    _HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+    class _KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
 
     def _load_hotkey_api():
         """단축키용 user32. ctypes.windll 과 나눠야 인수 형식을 정해도 다른 코드에 영향이 없고,
@@ -4642,6 +4691,17 @@ if IS_WINDOWS:
              wintypes.WPARAM, wintypes.LPARAM),
             ("RegisterHotKey", wintypes.BOOL, wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT),
             ("UnregisterHotKey", wintypes.BOOL, wintypes.HWND, ctypes.c_int),
+            ("SetWindowsHookExW", wintypes.HHOOK, ctypes.c_int, _HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD),
+            ("UnhookWindowsHookEx", wintypes.BOOL, wintypes.HHOOK),
+            ("CallNextHookEx", ctypes.c_ssize_t, wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM),
+            ("GetMessageW", ctypes.c_int, wintypes.LPMSG, wintypes.HWND, wintypes.UINT, wintypes.UINT),
+            ("PeekMessageW", wintypes.BOOL, wintypes.LPMSG, wintypes.HWND, wintypes.UINT, wintypes.UINT,
+             wintypes.UINT),
+            ("PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM),
+            ("PostThreadMessageW", wintypes.BOOL, wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM),
+            ("SetTimer", ctypes.c_size_t, wintypes.HWND, ctypes.c_size_t, wintypes.UINT, wintypes.LPVOID),
+            ("GetAsyncKeyState", ctypes.c_short, ctypes.c_int),
+            ("keybd_event", None, wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t),
         ):
             fn = getattr(api, name)
             fn.restype, fn.argtypes = restype, argtypes
@@ -4661,6 +4721,72 @@ if IS_WINDOWS:
             return 0
         return _hotkey_api.DefWindowProcW(hwnd, msg, wparam, lparam)
 
+    class _HotkeyHook(threading.Thread):
+        """다른 프로그램이 먼저 등록한 조합을 그보다 앞에서 받는 키보드 훅 (WH_KEYBOARD_LL).
+        훅이 늦으면 PC 전체의 타자가 밀린다. 그래서 메인 스레드와 나눠 돌고, 조합이 눌리면 단축키 창에
+        WM_HOTKEY 를 부치기만 한다. 그 뒤는 등록한 단축키와 같은 길로 간다."""
+        WH_KEYBOARD_LL = 13
+        KEY_DOWN = (0x0100, 0x0104)                   # WM_KEYDOWN, WM_SYSKEYDOWN
+        WM_QUIT = 0x0012
+        MOD_KEYS = ((0x11, 0x0002), (0x12, 0x0001), (0x10, 0x0004), (0x5B, 0x0008), (0x5C, 0x0008))
+        # Windows 는 늦게 답한 훅을 말없이 없애고, 없어졌는지 알 방법도 없다. 그래서 가끔 새로 건다
+        REFRESH_MS = 30_000
+
+        def __init__(self, hwnd, combos: dict):
+            super().__init__(name="pincapture-hotkey-hook", daemon=True)
+            self._hwnd = hwnd
+            self._filter = _HotkeyFilter(combos, self._mods_now, self._fire)
+            self._ready = threading.Event()
+            self.installed = False
+            self.start()
+            self._ready.wait()
+
+        def run(self):
+            proc = _HOOKPROC(self._on_key)            # 훅이 걸려 있는 동안 쥐고 있어야 한다
+            msg = wintypes.MSG()
+            try:
+                _hotkey_api.PeekMessageW(msg, None, 0, 0, 0)   # 메시지 줄을 만든다. 없으면 WM_QUIT 이 사라진다
+                hook = _hotkey_api.SetWindowsHookExW(self.WH_KEYBOARD_LL, proc, None, 0)
+                self.installed = bool(hook)
+            finally:
+                self._ready.set()
+            if not hook:
+                return
+            _hotkey_api.SetTimer(None, 0, self.REFRESH_MS, None)
+            while _hotkey_api.GetMessageW(msg, None, 0, 0) > 0:
+                fresh = _hotkey_api.SetWindowsHookExW(self.WH_KEYBOARD_LL, proc, None, 0)
+                if fresh:
+                    _hotkey_api.UnhookWindowsHookEx(hook)
+                    hook = fresh
+            _hotkey_api.UnhookWindowsHookEx(hook)
+
+        def stop(self) -> None:
+            """훅을 걷는다. 돌아오면 그 조합은 다시 다른 프로그램의 것이다."""
+            if self.is_alive():
+                _hotkey_api.PostThreadMessageW(self.native_id, self.WM_QUIT, 0, 0)
+                self.join(2)
+
+        def _on_key(self, code, msg, lparam):
+            if code == 0:                             # HC_ACTION
+                key = _KBDLLHOOKSTRUCT.from_address(lparam)
+                if self._filter.takes(key.vkCode, msg in self.KEY_DOWN, key.time):
+                    return 1
+            return _hotkey_api.CallNextHookEx(None, code, msg, lparam)
+
+        def _mods_now(self) -> int:
+            mods = 0
+            for vk, bit in self.MOD_KEYS:
+                if _hotkey_api.GetAsyncKeyState(vk) & 0x8000:
+                    mods |= bit
+            return mods
+
+        def _fire(self, hotkey_id: int) -> None:
+            _hotkey_api.PostMessageW(self._hwnd, WM_HOTKEY, hotkey_id, 0)
+            # 글자 키를 가로챘으니 앞의 앱에는 Alt 나 Win 만 눌렀다 뗀 것으로 보여 메뉴가 열린다.
+            # 아무 뜻 없는 키를 사이에 넣어 막는다 (PowerToys 와 같은 방법)
+            _hotkey_api.keybd_event(0xFF, 0, 0, 0)
+            _hotkey_api.keybd_event(0xFF, 0, 2, 0)    # KEYEVENTF_KEYUP
+
     class _HotkeyWindow:
         """WM_HOTKEY 를 받는 보이지 않는 창. 만든 스레드(메인)에서만 등록하고 없앤다."""
         CLASS_NAME = "PinCaptureHotkeyWindow"
@@ -4672,6 +4798,7 @@ if IS_WINDOWS:
         def __init__(self, on_hotkey):
             self.on_hotkey = on_hotkey                # 등록 번호를 받는 함수
             self._ids = []
+            self._hook = None
             cls = type(self)
             if not cls._class_ready:
                 wc = _WNDCLASSW(lpfnWndProc=_hotkey_wndproc, lpszClassName=self.CLASS_NAME)
@@ -4691,13 +4818,24 @@ if IS_WINDOWS:
                 return 0
             return ctypes.get_last_error() or -1
 
+        def take_over(self, combos: dict) -> bool:
+            """다른 프로그램이 등록해 둔 조합을 먼저 받는다. combos: (수식키 비트, 가상 키 번호) → 등록 번호."""
+            self._hook = _HotkeyHook(self.hwnd, combos)
+            if not self._hook.installed:
+                self._hook.stop()
+                self._hook = None
+            return self._hook is not None
+
         def is_alive(self) -> bool:
-            return bool(self.hwnd and _hotkey_api.IsWindow(self.hwnd))
+            return bool(self.hwnd and _hotkey_api.IsWindow(self.hwnd)
+                        and (self._hook is None or self._hook.is_alive()))
 
         def close(self) -> None:
             hwnd, self.hwnd = self.hwnd, None
             if not hwnd:
                 return
+            if self._hook is not None:
+                self._hook.stop()
             for hotkey_id in self._ids:
                 _hotkey_api.UnregisterHotKey(hwnd, hotkey_id)
             _hotkey_api.DestroyWindow(hwnd)
@@ -4714,13 +4852,14 @@ class HotkeyManager(QObject):
         self._listener = None     # _HotkeyWindow. 등록한 단축키가 하나도 없으면 None
         self._modes = {}          # 등록 번호 → 모드
         self.failed = {}          # 모드 → 쓸 수 없는 이유 (설정 창·빠른 안내·알림이 보여 줌)
+        self.shared = []          # 다른 프로그램이 먼저 등록해서 훅으로 받는 모드 (설정 창이 보여 줌)
         self.available = False    # 단축키가 하나라도 되는지. 모두 비워 둔 것은 안 되는 게 아니라서 True
         self.error = ""           # 로그·자가 점검용 요약
 
     def restart(self, hotkeys: dict):
         """앞서 등록한 것을 풀고 다시 등록한다. 하나가 실패해도 나머지는 등록한다."""
         self.stop()
-        self.failed, self.available, self.error = {}, False, ""
+        self.failed, self.shared, self.available, self.error = {}, [], False, ""
         if _HotkeyWindow is None:
             self.error = "전역 단축키는 Windows에서만 쓸 수 있어요"
             print(f"[hotkey] {self.error}")
@@ -4737,8 +4876,9 @@ class HotkeyManager(QObject):
         self.available = bool(self._modes) or not self.failed
         self.error = "; ".join(f"{mode} {known[mode]}: {why}" for mode, why in self.failed.items())
         if self._modes or self.failed:
-            print(f"[hotkey] 등록 {len(self._modes)}개, 실패 {len(self.failed)}개"
-                  + (f" ({self.error})" if self.error else ""))
+            print(f"[hotkey] 등록 {len(self._modes) - len(self.shared)}개, 실패 {len(self.failed)}개"
+                  + (f" ({self.error})" if self.error else "")
+                  + (f", 겹쳐서 훅으로 먼저 받음: {', '.join(self.shared)}" if self.shared else ""))
 
     def _register(self, wanted: list):
         try:
@@ -4747,14 +4887,22 @@ class HotkeyManager(QObject):
             _log_exc("hotkey", exc, "단축키 창을 만들지 못함")
             self.failed.update((mode, "단축키를 받을 창을 만들지 못했어요") for mode, _mods, _vk in wanted)
             return
+        taken = {}                # 다른 프로그램이 먼저 등록한 조합 → 등록 번호
         for hotkey_id, (mode, mods, vk) in enumerate(wanted, 1):
             code = self._listener.register(hotkey_id, mods, vk)
             if code == 0:
                 self._modes[hotkey_id] = mode
             elif code == ERROR_HOTKEY_ALREADY_REGISTERED:
                 self.failed[mode] = "다른 프로그램이나 Windows가 이미 쓰고 있어요"
+                if (mods, vk) not in _HOTKEY_SYSTEM_ONLY:
+                    taken[mods, vk] = hotkey_id
             else:
                 self.failed[mode] = f"Windows가 등록하지 못했어요 (오류 {code})"
+        if taken and self._listener.take_over(taken):
+            for hotkey_id in taken.values():
+                mode = self._modes[hotkey_id] = wanted[hotkey_id - 1][0]
+                self.shared.append(mode)
+                del self.failed[mode]
         if not self._modes:
             self.stop()
 
@@ -4893,7 +5041,8 @@ if IS_WINDOWS:
     def force_foreground(hwnd: int) -> bool:
         """창을 확실히 전경으로. Windows 는 마지막 입력을 받지 않은 프로세스의 SetForegroundWindow 를
         막고 작업 표시줄만 깜빡이게 한다. 단계적으로 우회:
-          1) 그냥 SetForegroundWindow
+          1) 움직임도 버튼도 없는 마우스 입력을 하나 보내 '마지막 입력' 조건을 채우고 SetForegroundWindow
+             (PowerToys 와 같은 방법. 다른 앱에는 아무것도 전달되지 않는다)
           2) 전경 창의 입력 스레드에 잠시 붙어서(AttachThreadInput) 전환
           3) 그래도 안 되면 TOPMOST 켰다 끄기로 화면 맨 앞에라도 두고 작업 표시줄 깜빡임
         Alt 키를 대신 눌러 주는 방법은 쓰지 않는다. 다른 앱에 Alt 가 들어가고 단축키로도 읽힌다."""
@@ -4911,6 +5060,7 @@ if IS_WINDOWS:
                 u.ShowWindow(h, 9)                                  # SW_RESTORE
             if is_fg():
                 return True
+            u.mouse_event(0, 0, 0, 0, 0)
             u.BringWindowToTop(h)
             u.SetForegroundWindow(h)                                # 1)
             if is_fg():
@@ -5167,8 +5317,10 @@ class AboutDialog(QDialog):
 # 설정 창
 # ---------------------------------------------------------------------------
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, hotkey_ok: bool, parent=None, hotkey_failed: "dict | None" = None):
-        """hotkey_failed 는 HotkeyManager.failed. 어느 단축키가 왜 안 되는지 적고 그 칸에 테두리를 두른다."""
+    def __init__(self, cfg: dict, hotkey_ok: bool, parent=None, hotkey_failed: "dict | None" = None,
+                 hotkey_shared: "list | None" = None):
+        """hotkey_failed 는 HotkeyManager.failed. 어느 단축키가 왜 안 되는지 적고 그 칸에 테두리를 두른다.
+        hotkey_shared 는 HotkeyManager.shared. 다른 프로그램과 겹치지만 먼저 받고 있는 단축키를 적는다."""
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} 설정")
         self.setWindowIcon(make_app_icon())
@@ -5310,7 +5462,9 @@ class SettingsDialog(QDialog):
             grid.addWidget(QLabel(label), i // 2 + 1, (i % 2) * 2)
             grid.addWidget(ed, i // 2 + 1, (i % 2) * 2 + 1)
         tip_row = (len(HOTKEY_LABELS) + 1) // 2 + 1
-        tip = _muted("형식은 <ctrl>+<alt>+a 예요. Ctrl+Alt+A로 적어도 돼요. 비우면 쓰지 않아요. 여기 적은 조합은 "
+        shared = hotkey_shared_text(cfg["hotkeys"], hotkey_shared or [])
+        tip = _muted((shared + "\n" if shared else "")
+                     + "형식은 <ctrl>+<alt>+a 예요. Ctrl+Alt+A로 적어도 돼요. 비우면 쓰지 않아요. 여기 적은 조합은 "
                      "다른 앱에 전달되지 않아요. <print_screen>이 안 되면 Windows 설정의 접근성 → 키보드에서 "
                      "화면 캡처 열기를 꺼 주세요.")
         grid.addWidget(tip, tip_row, 0, 1, 4)
@@ -6760,9 +6914,10 @@ class MainToolbar(QWidget):
 
     # ---------- 설정 ----------
     def open_settings(self):
-        if self.hotkeys.failed:
+        if self.hotkeys.failed or self.hotkeys.shared:
             self._restart_hotkeys()      # 그사이 다른 프로그램이 그 조합을 놓았을 수 있다
-        dlg = SettingsDialog(self.cfg, self.hotkeys.available, hotkey_failed=self.hotkeys.failed)
+        dlg = SettingsDialog(self.cfg, self.hotkeys.available, hotkey_failed=self.hotkeys.failed,
+                             hotkey_shared=self.hotkeys.shared)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             save_config(self.cfg)
             self._recent.set_limit(self.cfg.get("recent_pin_limit", 10))
@@ -6875,7 +7030,8 @@ def run_selftest() -> int:
     tb.hotkeys.stop()
     for name, w, h in results:
         print(f"[selftest] {name}: {w}x{h}")
-    print(f"[selftest] hotkeys available={hk.available} listener_alive={alive} error={hk.error!r}")
+    print(f"[selftest] hotkeys available={hk.available} listener_alive={alive} shared={hk.shared} "
+          f"error={hk.error!r}")
     print(f"[selftest] version={APP_VERSION} frozen={FROZEN}")
     print(f"[selftest] launch_argv={launch_argv()}  tray_argv={launch_argv('--tray')}")
     print(f"[selftest] relaunch_command={relaunch_command()}")

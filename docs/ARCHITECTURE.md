@@ -22,7 +22,7 @@
 | 5. 영역 선택 | `SelectionOverlay`, `RegionCaptureSession` | 모니터마다 정지 화면 오버레이 |
 | 6. 핀 창 | `PinWindow`, `recognize_image`, `RecentPinStore` | 항상 위 이미지, OCR, 투명도·클릭 통과, 최근 핀 |
 | 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
-| 8. 전역 단축키 | `_HotkeyWindow`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기 |
+| 8. 전역 단축키 | `_HotkeyWindow`, `_HotkeyHook`, `_HotkeyFilter`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기, 겹친 조합 먼저 받기 |
 | 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `set_shortcut_app_id`, `force_foreground` | AppUserModelID·재실행 정보, 창 전경 전환 |
 | 10. 바로가기 | `create_shortcut` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk` |
 | 11. 설정 창 | `SettingsDialog` | 설정 편집 |
@@ -191,12 +191,19 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 
 ## 8. 전역 단축키: `HotkeyManager`
 
-Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 키를 엿보는 훅이 아니라서 등록한 조합은 앞에 있는 앱에 전달되지 않는다. 어떤 키가 눌려 있는지도 Windows 가 판단한다 (0.10.4 까지 쓴 pynput 은 눌린 키를 따로 기억해서, 잠금 화면에서 뗀 Ctrl·Alt 가 남으면 글자 하나로 캡처가 떴다).
+Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 등록한 조합은 앞에 있는 앱에 전달되지 않는다. 다른 프로그램이 먼저 등록해 둔 조합(오류 1409)만 키보드 훅으로 그보다 먼저 받는다. 두 길 모두 어떤 키가 눌려 있는지는 Windows 가 판단한다 (0.10.4 까지 쓴 pynput 은 눌린 키를 따로 기억해서, 잠금 화면에서 뗀 Ctrl·Alt 가 남으면 글자 하나로 캡처가 떴다).
 
 - 표기 (파일 앞쪽 "단축키 표기"): `parse_hotkey` 가 `<ctrl>+<alt>+a` 나 `Ctrl+Alt+A` 를 `(수식키 비트, 가상 키 번호)` 로 바꾼다. 쓸 수 없으면 이유를 담아 `ValueError`. `normalize_hotkey` 는 설정 파일 표기, `hotkey_label` 은 화면 표기. 기호 키는 지금 자판에서 찾고(`VkKeyScanW`), `<alt_gr>` 은 Alt 로 읽는다.
-- `_HotkeyWindow`: 메시지만 받는 보이지 않는 창(message-only). 등록은 창을 만든 스레드에서만 되므로 메인 스레드에서 만들고, Qt 이벤트 루프가 꺼낸 `WM_HOTKEY` 가 `_hotkey_wndproc` 로 온다. 메인 창의 HWND 를 쓰지 않아서 창을 숨겨도, offscreen 시험에서도 온다.
+- `_HotkeyWindow`: 메시지만 받는 보이지 않는 창(message-only). 등록은 창을 만든 스레드에서만 되므로 메인 스레드에서 만들고, Qt 이벤트 루프가 꺼낸 `WM_HOTKEY` 가 `_hotkey_wndproc` 로 온다. 메인 창의 HWND 를 쓰지 않아서 창을 숨겨도, offscreen 시험에서도 온다. `take_over(조합 표)` 가 훅을 켜고 `close()` 가 걷는다.
+- `_HotkeyHook`: 1409 가 난 조합이 있을 때만 도는 `WH_KEYBOARD_LL` 훅. 등록된 단축키보다 먼저 불리므로, 그 조합이면 `1` 을 돌려주어 아무에게도 넘기지 않고 `_HotkeyWindow` 에 `WM_HOTKEY` 를 부친다. 그 뒤는 등록한 단축키와 같은 길이다.
+  - 훅이 답할 때까지 PC 전체의 키 입력이 기다린다. 그래서 전용 스레드에서 돌고, 콜백에서는 판정과 부치기만 한다. 여기에 다른 일을 더하지 않는다.
+  - 늦게 답하면 Windows 가 알리지 않고 훅을 없앤다. 그래서 30초마다(`REFRESH_MS`) 새로 건다.
+  - 가로챈 뒤에는 뜻 없는 키(`0xFF`)를 하나 보낸다. 안 그러면 앞의 앱에는 Alt 나 Win 만 눌렀다 뗀 것으로 보여 메뉴가 열린다.
+  - 안 되는 곳: 관리자 권한 창이 앞에 있을 때(훅이 불리지 않아 먼저 등록한 쪽이 받음), `Win+L`·`Ctrl+Alt+Delete`(`_HOTKEY_SYSTEM_ONLY`), 잠금 화면, 자기 훅으로 키를 먼저 가져가는 프로그램.
+- `_HotkeyFilter`: 가로챌지 정하는 부분만 떼어 낸 것이라 어디서나 시험할 수 있다. 수식키는 기억하지 않고 누를 때마다 `GetAsyncKeyState` 로 묻는다. 기억하는 것은 가로챈 키가 아직 눌려 있는지뿐이고, 그것도 `REPEAT_MS` 가 지나면 버린다.
 - `restart(hotkeys)`: `stop()` → 겹친 조합을 빼고(`iter_hotkey_bindings`, 먼저 나온 모드가 이김) 하나씩 `MOD_NOREPEAT` 로 등록. 하나가 실패해도 나머지는 등록한다.
-- `failed`: 모드 → 쓸 수 없는 이유. 다른 프로그램이나 Windows 가 이미 쓰는 조합이면 오류 1409. `hotkey_failure_text` 가 이유별로 묶고, 시작할 때의 알림(`announce_hotkey_failures`)·설정 창·빠른 안내·툴팁이 보여 준다.
+- `shared`: 다른 프로그램과 겹쳐서 훅으로 받는 모드. 쓰는 사람이 할 일은 없으므로 설정 창 아래에만 적는다(`hotkey_shared_text`).
+- `failed`: 모드 → 쓸 수 없는 이유. 형식이 틀렸거나, 핀캡처 안에서 겹치거나, 1409 인데 훅으로도 받을 수 없는 경우 등. `hotkey_failure_text` 가 이유별로 묶고, 시작할 때의 알림(`announce_hotkey_failures`)·설정 창·빠른 안내·툴팁이 보여 준다.
 - `available`: 하나라도 되거나 모두 비워 뒀으면 `True`. `error` 는 로그와 `--selftest` 출력용 요약. Windows 가 아니면 `available=False` 이고 앱은 계속 동작한다.
 - `triggered(str)` 은 큐 연결. 창 프로시저 안에서 바로 캡처를 시작하지 않게 하기 위함.
 - 프로그램이 만든 키 입력에도 반응하므로 실제 키로 시험할 수 있다 (`tests/test_hotkeys.py`).
@@ -220,7 +227,7 @@ Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 키
 프로세스 자체의 ID 는 `main()` 이 `SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)` 로 설정. 설치 프로그램 바로가기의 `AppUserModelID` 와 같아야 한다.
 
 `force_foreground(hwnd)` — Windows 의 전경 잠금을 단계적으로 우회:
-1. `SetForegroundWindow`
+1. 움직임도 버튼도 없는 마우스 입력을 하나 보내고(`mouse_event`, 마지막 입력을 넣은 프로세스에는 전환이 허용됨) `SetForegroundWindow`. 등록한 단축키는 Windows 가 전환 권한을 주지만, 훅으로 받은 키는 주지 않는다
 2. 전경 창 입력 스레드에 `AttachThreadInput` 후 전환
 3. 그래도 안 되면 TOPMOST 켰다 끄기 (맨 앞에만 두고 로그 기록)
 
@@ -245,7 +252,7 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 - `WelcomeDialog(cfg, hotkey_failed=…)`: 단축키(`hotkey_label` 로 `Ctrl+Alt+A` 처럼 표시)와 핀 사용법. 쓸 수 없는 단축키가 있으면 그 위에 이유를 적는다. 후원 버튼은 없다.
 - `AboutDialog`: 버전, `APP_PUBLISHER` / `APP_PUBLISHER_EN`, 라이선스 요약, `third_party_notices_path()` 열기, `open_kofi()` (`KOFI_URL` = `https://ko-fi.com/chamomilegrey`).
 - `prepare_config()` / `should_auto_welcome()`: 첫 실행에만 안내를 자동으로 연다. `--tray` 이고 트레이가 있으면 열지 않는다.
-- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1), 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다).
+- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed, hotkey_shared)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1), 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다, 겹치지만 먼저 받는 단축키).
 - `_accept()`: `normalize_hotkey` 로 단축키를 검사하고 설정 파일 표기로 맞춤 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로.
 - 저장과 단축키 재등록은 호출한 쪽(`MainToolbar.open_settings`)이 한다.
 
@@ -344,7 +351,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 
 ### 12.8 설정 열기
 
-`open_settings()`: 실패한 단축키가 있으면 먼저 다시 등록해 봄(그사이 다른 프로그램이 놓았을 수 있음) → `SettingsDialog(…).exec()` → OK 면 `save_config` → `_restart_hotkeys()`(다시 등록, 핀 안내·툴팁 갱신) → `announce_hotkey_failures()`. 저장 폴더를 바꿔도 보관함 목록을 다시 읽지는 않음.
+`open_settings()`: 실패했거나 겹친 단축키가 있으면 먼저 다시 등록해 봄(그사이 다른 프로그램이 놓았을 수 있음) → `SettingsDialog(…).exec()` → OK 면 `save_config` → `_restart_hotkeys()`(다시 등록, 핀 안내·툴팁 갱신) → `announce_hotkey_failures()`. 저장 폴더를 바꿔도 보관함 목록을 다시 읽지는 않음.
 
 ---
 
@@ -352,10 +359,10 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 
 - 현재 폴더의 `selftest_out/` 에 `main.png`, `settings.png`, `welcome.png`, `about.png`, `pin.png`, `overlay.png` 저장 (더미 캡처 3개, 더미 정지 화면).
 - 오버레이 좌표 변환과 200% DPI 변환(`dpi_mapping_ok` / `dpi_mapping_FAIL`)을 출력.
-- 단축키 상태(`available`, `listener_alive`, `error`), 버전, `FROZEN`, `launch_argv`, `relaunch_command`, `app_dir`, 아이콘 경로를 출력.
+- 단축키 상태(`available`, `listener_alive`, `shared`, `error`), 버전, `FROZEN`, `launch_argv`, `relaunch_command`, `app_dir`, 아이콘 경로를 출력.
 - 쓰는 곳: `installer/build.py` 의 빌드 후 연기 시험(EXE, offscreen), `tests/test_process.py`, `docs/images/` 스크린샷.
-- 주의: 종료 코드는 렌더링이 끝나면 항상 0 (`dpi_mapping_FAIL` 이어도). `MainToolbar(cfg)` 를 실제로 만들므로 단축키를 잠깐 실제 등록하고(핀캡처가 켜져 있으면 모두 1409 로 실패), 홈을 격리하지 않으면 실제 설정 파일을 읽는다.
-- 스크린샷 다시 만들기: offscreen 은 글꼴이 없어 글자가 안 나오므로 실제 Windows 화면에서, 격리된 홈과 중립 저장 폴더(예: `C:\Users\<사용자>\Pictures\PinCapture`)로 실행 — 설정 창 그림에 경로가 찍힌다. 켜 둔 핀캡처는 먼저 종료한다 (단축키 실패 안내가 찍힌다).
+- 주의: 종료 코드는 렌더링이 끝나면 항상 0 (`dpi_mapping_FAIL` 이어도). `MainToolbar(cfg)` 를 실제로 만들므로 단축키를 잠깐 실제 등록하고(핀캡처가 켜져 있으면 모두 겹쳐서 훅으로 받는다), 홈을 격리하지 않으면 실제 설정 파일을 읽는다.
+- 스크린샷 다시 만들기: offscreen 은 글꼴이 없어 글자가 안 나오므로 실제 Windows 화면에서, 격리된 홈과 중립 저장 폴더(예: `C:\Users\<사용자>\Pictures\PinCapture`)로 실행 — 설정 창 그림에 경로가 찍힌다. 켜 둔 핀캡처는 먼저 종료한다 (겹친 단축키 안내가 찍힌다).
 
 ---
 
@@ -525,7 +532,7 @@ sequenceDiagram
 | **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `HOTKEY_LABELS` (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
 | **새 설정** | ① `DEFAULTS` 에 키 (기존 사용자는 `load_config` 병합으로 자동 기본값) ② `SettingsDialog.__init__` 에 위젯, `_accept` 에서 `cfg` 에 기록 ③ 쓰는 곳에서 `self.cfg["키"]` ④ 시험 픽스처가 끄거나 고정해야 하면 `tests/conftest.py` 의 `toolbar` 의 `cfg.update` ⑤ 2절 표, `사용법.txt` |
 | **새 트레이 메뉴 항목** | `MainToolbar._build_tray` 에 `m.addAction(문구, 슬롯)`. 트레이가 없는 환경(`_tray is None`)에서도 같은 기능에 닿을 길이 필요하면 메인 창 버튼도 |
-| **단축키 형식·파싱** | 설정 파일 형식은 `<ctrl>+<alt>+a` (0.10.4 까지 쓴 pynput 문법과 같음. 예전 설정 파일을 계속 읽어야 함). 읽기: `_read_hotkey` 와 그 위의 키 이름 표. 등록·건너뛰기: `HotkeyManager.restart`. 입력 검사: `SettingsDialog._accept`. 안내 문구: `SettingsDialog.__init__` 의 placeholder·`tip`, 실패 이유는 `hotkey_failure_text`. 기본값: `DEFAULTS["hotkeys"]`. 표시: `hotkey_label`. 시험: `tests/test_hotkeys.py` |
+| **단축키 형식·파싱** | 설정 파일 형식은 `<ctrl>+<alt>+a` (0.10.4 까지 쓴 pynput 문법과 같음. 예전 설정 파일을 계속 읽어야 함). 읽기: `_read_hotkey` 와 그 위의 키 이름 표. 등록·건너뛰기: `HotkeyManager.restart`. 겹친 조합 가로채기: `_HotkeyFilter`. 입력 검사: `SettingsDialog._accept`. 안내 문구: `SettingsDialog.__init__` 의 placeholder·`tip`, 실패 이유는 `hotkey_failure_text`. 기본값: `DEFAULTS["hotkeys"]`. 표시: `hotkey_label`. 시험: `tests/test_hotkeys.py` |
 | **앱 버전** | `APP_VERSION` 한 곳 + 파일 맨 위 주석 이력. 태그는 `vX.Y.Z` 가 `APP_VERSION` 과 같아야 CI 통과 |
 | **색·스타일** | 색 상수(`ACCENT` 등)와 `_build_ui`·`ToolButton`·`_header_btn` 의 스타일시트. 미리보기 배경·오버레이 어둡기는 `PreviewPane.paintEvent`·`SelectionOverlay.paintEvent` 에 직접 |
 | **앱 아이콘** | `make_app_icon`. 소스 실행은 `~/.pincapture/pincapture.ico` 를 한 번만 만들므로 바꾼 뒤 그 파일을 지워야 바로가기·작업 표시줄에 반영. EXE 아이콘은 다시 빌드 |
