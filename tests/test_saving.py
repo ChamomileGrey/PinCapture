@@ -8,6 +8,8 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
+from conftest import frozen_screens, gray, spin
+
 
 @pytest.fixture
 def image():
@@ -63,6 +65,24 @@ def test_a_full_disk(toolbar, image, full_disk):
     assert "disk full" in toolbar._notice_toast.label.text()
     assert toolbar.history[0].path is None
     assert _saved(toolbar) == []
+
+
+@pytest.mark.parametrize("start", ["full", "region", "eyedropper"])
+def test_the_message_is_not_in_the_next_capture(pc, toolbar, image, full_disk, monkeypatch, start):
+    """It stays for 8 seconds, in front of everything. So does the one on a pin, for 6."""
+    toolbar._finish(image, None, False)
+    pin = toolbar._make_pin(image, QPoint(10, 10))
+    pin.show_toast("저장하지 못했어요.", 6000)
+    messages = [toolbar._notice_toast, pin._toast]
+    assert all(m.isVisible() for m in messages)
+    seen = []
+    monkeypatch.setattr(pc, "grab_screen_raw",
+                        lambda screen: seen.extend(m.isVisible() for m in messages) or gray(screen))
+    toolbar.start_inspect(start) if start == "eyedropper" else toolbar.capture(start)
+    spin(200)
+    for frozen in frozen_screens():
+        frozen.close()
+    assert seen and not any(seen)
 
 
 def test_a_saved_capture_is_announced_as_before(toolbar, image):

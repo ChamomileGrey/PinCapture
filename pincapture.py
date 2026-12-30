@@ -6566,13 +6566,16 @@ class MainToolbar(QWidget):
         return n
 
     def _hide_for_capture(self) -> int:
-        """이 창이 캡처에 찍히지 않게 숨기고, 화면을 찍기 전에 기다릴 시간(ms)을 돌려준다.
+        """떠 있는 안내와 이 창이 캡처에 찍히지 않게 숨기고, 화면을 찍기 전에 기다릴 시간(ms)을 돌려준다.
 
-        설정처럼 이 창을 막는 창이 열려 있으면 숨기지 않는다. 다시 보일 때 그 창 앞으로 나와 가린다.
+        설정처럼 이 창을 막는 창이 열려 있으면 이 창은 숨기지 않는다. 다시 보일 때 그 창 앞으로 나와 가린다.
         """
+        toasts = [w for w in QApplication.topLevelWidgets() if isinstance(w, PinToast) and w.isVisible()]
+        for toast in toasts:
+            toast.close()
         self._was_visible = self.isVisible()
         if not (self.cfg.get("hide_during_capture") and self._was_visible) or QApplication.activeModalWidget():
-            return 30
+            return 60 if toasts else 30
         self.hide()
         return 220
 

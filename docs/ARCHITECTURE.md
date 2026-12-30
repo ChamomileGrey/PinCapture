@@ -319,7 +319,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `window` | `_run_window()` | 최소 150 ms | `capture_active_window(_own_hwnds(), _last_ext_hwnd)` | 결과가 순검정 **이고** 모든 모니터도 순검정 (정말 검은 창은 그대로 캡처) | 없음 → 모니터 가운데 | `autosave` |
 | `full` | `_run_full()` | 30/220 ms | `grab_screen_raw(screen_under_cursor())` | 이 모니터가 순검정일 때만 전체 확인 | 모니터 좌상단 | `autosave` |
 
-`_hide_for_capture()`: `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다. 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
+`_hide_for_capture()`: 떠 있는 안내(`PinToast`, 핀의 것도)를 닫고, `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다(창을 숨겼으면 220 ms, 안내만 닫았으면 60 ms, 아니면 30 ms). 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
 
 `_finish(img, gpos, pin)`:
 1. `_session = None`, `_capturing = False`.
