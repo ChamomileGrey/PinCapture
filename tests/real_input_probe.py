@@ -3,7 +3,8 @@ test_capture_with_dialog.py on the Windows build machine.
 
 It runs in its own process: the other tests use Qt's offscreen platform, where Windows never decides which
 window is in front or gets the input. It moves the mouse and presses keys, so nothing else should start it.
-It prints one JSON object: what was checked -> whether it held. The exit code is 0 when it reached the end.
+It prints one JSON object: what was checked -> whether it held. The exit code is 0 when it reached the end
+and the process then closed the way PinCapture does, without a crash.
 Created: 2026-12-30 by Claude Code
 """
 import ctypes
@@ -35,7 +36,8 @@ VK_ALT, VK_ESCAPE, VK_F4 = 0x12, 0x1B, 0x73
 held = {}
 
 
-def finish(code):
+def give_up(code):
+    """An error, or stuck: say how far it got."""
     print(json.dumps(held), flush=True)
     sys.stderr.flush()
     os._exit(code)
@@ -43,7 +45,7 @@ def finish(code):
 
 def on_error(*error):
     sys.__excepthook__(*error)
-    finish(1)
+    give_up(1)
 
 
 def spin(ms):
@@ -171,21 +173,30 @@ def with_folder_dialog_open():
     user32.PostMessageW(dialog, 0x0010, 0, 0)                        # WM_CLOSE
 
 
+def all_checks():
+    tb.show()
+    tb.move(20, 20)
+    spin(500)
+    QTimer.singleShot(1000, with_settings_open)
+    tb.open_settings()
+    held["settings closed: the pin can still be moved"] = moves(tb._pins[0])
+    freeze("region")
+    held["settings closed: Alt+F4 cancels"] = cancels(VK_ALT, VK_F4)
+    freeze("region")
+    held["settings closed: the next drag captures"] = drag_captures()
+    tb.quit_app()
+
+
 sys.excepthook = on_error
-threading.Timer(120, finish, [3]).start()                            # stuck: say how far it got
+watchdog = threading.Timer(120, give_up, [3])
+watchdog.start()
 pc.save_config = lambda cfg: None
 pc.grab_screen_raw = gray
 cfg = pc.load_config()
 cfg.update(notify=False, clipboard=False, show_viewer_after_capture=False, hotkeys=dict.fromkeys(cfg["hotkeys"], ""))
 tb = pc.MainToolbar(cfg, None)
-tb.show()
-tb.move(20, 20)
-spin(500)
-QTimer.singleShot(1000, with_settings_open)
-tb.open_settings()
-held["settings closed: the pin can still be moved"] = moves(tb._pins[0])
-freeze("region")
-held["settings closed: Alt+F4 cancels"] = cancels(VK_ALT, VK_F4)
-freeze("region")
-held["settings closed: the next drag captures"] = drag_captures()
-finish(0)
+QTimer.singleShot(0, all_checks)
+code = app.exec()
+watchdog.cancel()
+print(json.dumps(held), flush=True)
+sys.exit(code)

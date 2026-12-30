@@ -151,10 +151,10 @@ def test_an_open_menu_does_not_take_the_first_esc(shown):
                     reason="moves the real mouse and presses real keys; only on the Windows build machine")
 def test_with_the_real_mouse_and_keyboard(tmp_path):
     """Which window is in front, and which one gets the input, is decided by Windows and not by Qt."""
-    r = subprocess.run([sys.executable, str(Path(__file__).with_name("real_input_probe.py"))],
+    r = subprocess.run([sys.executable, "-X", "faulthandler", str(Path(__file__).with_name("real_input_probe.py"))],
                        env=dict(isolated_env(tmp_path), QT_QPA_PLATFORM="windows"),
                        capture_output=True, text=True, encoding="utf-8", timeout=180)
     print(r.stdout, r.stderr)
     held = json.loads(r.stdout.splitlines()[-1])
     assert [what for what, true in held.items() if not true] == []
-    assert r.returncode == 0, "it stopped after the last step above"
+    assert r.returncode == 0, "it got stuck after the last check above, or crashed while closing"
