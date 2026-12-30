@@ -146,6 +146,6 @@ Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가�
 - 앱은 DPI 인식 모드를 따로 설정하지 않아요. Qt 6 기본값(모니터별 DPI 인식)을 그대로 써요.
 - 화면 캡처는 `grab_screen_raw`가 `screen.grabWindow(0)`으로 **물리 픽셀** 이미지를 받고 DPR을 1로 맞춰요.
 - 영역 선택은 모니터마다 오버레이를 하나씩 띄워요. 그래서 모니터를 가로지르는 선택은 안 돼요. 위젯 좌표(논리)는 `_to_phys`가 `정지 화면 폭 / 위젯 폭` 비율로 물리 픽셀로 바꿔요. 저장되는 이미지와 크기 표시(`W × H px`)는 물리 픽셀 기준이에요.
-- 창 캡처는 `PrintWindow(PW_RENDERFULLCONTENT)`로 찍고, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`로 그림자 테두리를 잘라내요(물리 좌표). 실패하면 마우스가 있는 모니터의 화면 캡처에서 창 영역을 잘라내요. 창이 다른 모니터에 있거나 배율이 다른 보조 모니터에 있으면 잘못 잘리거나 모니터 전체가 찍힐 수 있어요(`docs/ROADMAP.md` FIX-05).
+- 창 캡처는 `PrintWindow(PW_RENDERFULLCONTENT)`로 찍고, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`로 그림자 테두리를 잘라내요(물리 좌표). 실패하면 창이 있는 모니터의 화면 캡처에서 창 영역을 잘라내요(`crop_from_screen`). 두 모니터에 걸친 창은 더 많이 보이는 쪽만 찍혀요.
 - 핀은 마우스가 있는 모니터의 배율로 나눈 논리 크기로 띄워서, 원래 화면과 같은 크기로 보여요. 배율이 다른 모니터로 옮겨도 크기를 다시 계산하지 않아요.
 - `--selftest`는 200% 배율 좌표 변환을 검사해 `dpi_mapping_ok`나 `dpi_mapping_FAIL`을 출력해요(실패해도 종료 코드는 0이니 출력을 확인해요). 실제 125%·150%·배율이 섞인 다중 모니터는 손으로 시험해요(`docs/RELEASE.md` 4장).
