@@ -129,7 +129,7 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
 
 ### 캡처 후 창이 앞으로 안 와요
 
-Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가져오는 것을 막아요. `force_foreground`는 빈 마우스 입력과 `SetForegroundWindow` → `AttachThreadInput` → TOPMOST 순서로 시도해요. 모두 실패하면 로그에 `[window] 전경 전환 안 됨: ...`이 남아요. Qt 플랫폼이 `windows`가 아니면(offscreen) 아무것도 하지 않아요.
+Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가져오는 것을 막아요. `force_foreground`는 빈 마우스 입력과 `SetForegroundWindow` → `AttachThreadInput` → TOPMOST 순서로 시도해요. 모두 실패하면 로그에 `[window] 전경 전환 안 됨: ...`이 남아요. Qt 플랫폼이 `windows`가 아니면(offscreen) 아무것도 하지 않아요. 그래서 창 순서와 실제 입력은 `tests/real_input_probe.py`가 따로 확인해요. 마우스와 키보드를 움직이기 때문에 GitHub 자동 빌드에서만 돌아요.
 
 ### 실행하자마자 꺼져요
 

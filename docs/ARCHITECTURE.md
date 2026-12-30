@@ -150,11 +150,12 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 - `frozen` 은 그 모니터의 물리 픽셀 정지 화면, 창 자체는 논리 좌표(`screen.geometry()`).
 - `_to_phys(rect)`: 위젯(논리) → `frozen`(물리) 배율 변환. 고 DPI 대응의 핵심 (`run_selftest` 가 200% 를 검사).
 - `paintEvent`: 정지 화면 + 반투명 검정(알파 110) + 선택 영역만 원래 밝기 + `ACCENT` 테두리 + 물리 px 크기 라벨(`_draw_size_label`). 드래그 전에는 십자선과 안내 태그(`_draw_tag`).
-- 마우스: 왼쪽 드래그로 선택, 4x4 미만이면 무시하고 다시 대기, 오른쪽 클릭·`Esc` = 취소. `enterEvent` 에서 포커스를 가져와 다중 모니터에서도 `Esc` 가 먹게 함.
+- 마우스: 왼쪽 드래그로 선택, 4x4 미만이면 무시하고 다시 대기, 오른쪽 클릭·`Esc`·창 닫기(`Alt+F4`, `closeEvent`) = 취소. `enterEvent` 에서 포커스를 가져와 다중 모니터에서도 `Esc` 가 먹게 함.
 - 시그널: `selected(QImage, QPoint)` — 잘라낸 이미지와 선택 영역 좌상단의 **전역 논리 좌표**(핀을 그 자리에 띄우는 데 씀), `canceled()`.
 
 `RegionCaptureSession` — 모든 모니터에 오버레이를 띄우고 첫 결과 하나만 받는다.
-- `start()`: 모니터마다 `grab_screen_raw`. `screens_capture_blocked(frozens)` 면 오버레이를 **띄우지 않고** `QTimer.singleShot(0, _emit_blocked)`.
+- `start()`: 모니터마다 `grab_screen_raw`. 모니터가 없거나 도중에 실패하면 띄운 오버레이를 닫고 예외를 그대로 올린다 (`MainToolbar._try_capture` 가 받는다). `screens_capture_blocked(frozens)` 면 오버레이를 **띄우지 않고** `QTimer.singleShot(0, _emit_blocked)`.
+- 설정 창처럼 다른 창을 막는 창(모달)이 열려 있어도 오버레이가 입력을 받도록, 띄운 뒤 `_unblock_from_dialog(*widgets)` 로 그 창에 딸리게 한다 (`setTransientParent`. Qt 는 막는 창에 딸린 창은 막지 않는다). `show()` 전에 부르면 Windows 에서도 딸린 창(owned)이 되므로 뒤에 부른다. 핀이 연 색 고르기처럼 이미 그 핀에 딸린 창이면 그대로 둔다. 서로 부모가 되면 Qt 가 끝없이 돈다. 열려 있는 메뉴는 `_close_menus()` 로 먼저 닫는다 — 가려진 메뉴가 첫 `Esc` 를 가져간다. 스포이트·자도 같다.
 - `_emit_blocked()`: `finished(None, None)` 먼저(캡처 상태 해제·창 복구), 그다음 `blocked()`.
 - `_on_selected` / `_on_canceled`: `_done` 으로 한 번만 처리 → `_cleanup()` (시그널 막고 모두 `close`) → `finished(img, gpos)` 또는 `finished(None, None)`.
 - 모니터를 가로지르는 선택은 불가 (오버레이가 모니터별).
@@ -233,6 +234,8 @@ Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 등
 
 Alt 키를 대신 눌러 주는 방법은 쓰지 않는다. 다른 앱에 Alt 가 들어가고, 등록한 단축키로도 읽힌다.
 
+받은 창을 Windows 파일 창이 막고 있으면(`IsWindowEnabled` 가 거짓) 그 창 대신 파일 창을 앞으로 보낸다 (`GetLastActivePopup`). 막힌 창은 전경이 되지 못한다.
+
 Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId()` 가 실제 HWND 가 아니기 때문. Windows 가 아니면 세 함수 모두 `False` 를 돌려주는 대체 구현.
 
 ---
@@ -288,7 +291,7 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 - `_build_tray()` / `_tray_menu()`: 창 열기·숨기기 / 캡처 4종 / 빠른 안내·설정·정보·후원하기 / 다시 시작 / 종료. 후원하기는 `open_kofi()` 만 호출한다. 클릭·더블클릭(`_on_tray_activated`) = `_toggle_window`. `QSystemTrayIcon.isSystemTrayAvailable()` 가 거짓이면(offscreen) `_tray` 는 `None` — 트레이를 쓰는 코드는 `None` 을 확인할 것. 메뉴 구성은 `_tray_menu()` 로 트레이 없이도 만들 수 있다.
 - `closeEvent`: 트레이가 있으면 닫지 않고 숨김 + 첫 번째만 안내 알림. 없으면 `quit_app()`.
 - `keyPressEvent`: `Esc` = 숨김 (트레이가 있을 때).
-- `_bring_to_front(_retry=3)`: `show` → `raise_` → Windows 면 `force_foreground`, 실패 시 150 ms 뒤 재시도 → `activateWindow`.
+- `_bring_to_front(_retry=3)`: `show` → `raise_` → 이 창을 막는 창(설정 등)이 열려 있으면 그 창을 다시 앞에 → Windows 면 `force_foreground`, 실패 시 150 ms 뒤 재시도 → 그래도 안 되거나 Windows 가 아니면 `activateWindow`. 메인 창이 설정 창을 가리면 둘 다 누를 수 없게 된다.
 - `_save_geometry()`: 위치·크기를 `cfg` 에 넣고 `save_config`.
 
 ### 12.4 중복 실행 수신
@@ -300,10 +303,11 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 
 ```
 _on_hotkey / 버튼 / 트레이 / --region 등
-  → capture(mode)              # _capturing 이면 무시, 필요하면 hide(), 타이머
-    → _run_region(pin) | _run_window() | _run_full()
-      → _finish(img, gpos, pin)   # 반드시 정확히 한 번
-         (차단이면 _finish(None, None) 후 _capture_blocked())
+  → capture(mode)              # _capturing 이면 무시, 필요하면 hide() (_hide_for_capture), 타이머
+    → _try_capture(...)        # 아래 단계에서 예외가 나면 _abort_capture() 로 정리하고 안내
+      → _run_region(pin) | _run_window() | _run_full()
+        → _finish(img, gpos, pin)   # 반드시 정확히 한 번
+           (차단이면 _finish(None, None) 후 _capture_blocked())
 ```
 
 | 모드 | 실행 함수 | 지연 | 이미지 출처 | 차단 판정 | 핀 위치 `gpos` | 저장 여부 |
@@ -313,6 +317,8 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `window` | `_run_window()` | 최소 150 ms | `capture_active_window(_own_hwnds(), _last_ext_hwnd)` | 결과가 순검정 **이고** 모든 모니터도 순검정 (정말 검은 창은 그대로 캡처) | 없음 → 모니터 가운데 | `autosave` |
 | `full` | `_run_full()` | 30/220 ms | `grab_screen_raw(screen_under_cursor())` | 이 모니터가 순검정일 때만 전체 확인 | 모니터 좌상단 | `autosave` |
 
+`_hide_for_capture()`: `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다. 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
+
 `_finish(img, gpos, pin)`:
 1. `_session = None`, `_capturing = False`.
 2. `img` 가 없으면(취소·차단·창 못 찾음) 창만 원래대로 보이고 끝.
@@ -320,6 +326,8 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 4. `HistoryEntry(image=img, path=path)` 를 `history` 맨 앞에 넣고 `add_entry` → `_trim_history()` (최대 150).
 5. 일반 캡처이고 `show_viewer_after_capture` 면 `_bring_to_front()`, 아니면 이전 표시 상태 복구.
 6. `_notify(path)` (트레이 알림). `PINCAP_TEST_AUTOEXIT` 면 `SAVED:<경로>` 출력 후 종료.
+
+`_try_capture(step, ...)` / `_abort_capture()`: 화면을 찍거나 결과를 처리하다 예외가 나면 로그에 남기고, 상태(`_session`, `_capturing`)를 풀고, 남은 오버레이를 닫고, 숨긴 창을 되돌린 뒤 토스트로 알린다. 오버레이에서 결과가 나올 때(`finished`)도 `_try_capture` 를 거친다. 스포이트·자(`_run_inspect`)도 실패하면 `_abort_capture()` 를 쓴다.
 
 `_capture_blocked()`: 로그 기록, 트레이 경고 알림, 비모달·항상-위 `QMessageBox` (`_blocked_box`, 한 번 만들어 재사용)로 원인과 해결 순서(문서 뷰어 닫기 → 그 사이트 브라우저 창 닫기 → 재부팅·제거) 안내. "다시 시작" 버튼은 일부러 없음 — 주입기가 도는 동안 핀캡처를 다시 켜도 수 초 안에 다시 주입된다 (2026-10-26 실사례).
 
@@ -419,7 +427,7 @@ sequenceDiagram
         RS-->>TB: finished(img, gpos)
         TB->>TB: _finish: _save_image, 클립보드, 핀이면 _make_pin<br/>HistoryEntry 추가, _bring_to_front, _notify
     end
-    Note over U,OV: Esc 나 우클릭이면 canceled → finished(None, None) → 창만 복구
+    Note over U,OV: Esc, 우클릭, 창 닫기(Alt+F4)면 canceled → finished(None, None) → 창만 복구
 ```
 
 ---
@@ -512,15 +520,16 @@ sequenceDiagram
 5. `SINGLETON_NAME` 은 `_singleton_name()` 으로만 (사용자·홈·세션별), 서버는 `UserAccessOption`. 메시지 `show`/`tray`/`quit` 와 뮤텍스는 설치돼 있던 이전 버전 EXE 와의 약속이므로 유지.
 6. 뮤텍스 핸들 `_APP_MUTEX` 는 프로세스가 끝날 때까지 닫지 않음 (`--quit` 과 설치 프로그램이 이걸로 종료를 확인).
 7. 다른 회사의 화면 캡처 방지(DXGI/WGC 로 돌아가기, 후킹 해제 등)를 우회하는 코드는 넣지 않음. 감지(`is_pure_black`, `screens_capture_blocked`)와 설명(`_capture_blocked`)만.
-8. 모든 캡처 경로는 `_finish(...)` 를 **정확히 한 번** 부른다. 안 부르면 `_capturing` 이 `True` 로 남아 이후 캡처가 전부 무시되고 창이 숨은 채로 남는다.
+8. 모든 캡처 경로는 `_finish(...)` 를 **정확히 한 번** 부른다. 안 부르면 `_capturing` 이 `True` 로 남아 이후 캡처가 전부 무시되고 창이 숨은 채로 남는다. 예외가 나는 경우는 `_try_capture` 가 대신 풀어 주므로, 새 단계도 `_try_capture` 를 거쳐 부른다.
 9. `RegionCaptureSession` 은 끝날 때까지 `MainToolbar._session` 이 참조를 쥔다 (안 그러면 가비지 수집).
 10. `history` 와 `listw` 의 순서는 항상 일치 (12.6).
 11. `HotkeyManager` 는 창 프로시저 안에서 시그널만 emit (큐 연결). 캡처나 위젯 작업을 직접 하지 않음. 등록과 해제는 메인 스레드에서만.
 12. `set_window_taskbar_identity` 는 메인 창을 처음 `show()` 하기 전에.
 13. `APP_VERSION = "X.Y.Z"` 줄 형식 유지 (큰따옴표, `=` 양쪽 공백 한 칸). `build.py` 와 CI 태그 검사가 정규식으로 읽는다.
 14. 빌드는 PyInstaller **onedir** 유지 (onefile 은 시작 6~14초, onedir 약 3초). 안 쓰는 Qt 플러그인은 `PinCapture.spec` 의 `DROP` 에서 빼고 `build.py` 의 `MUST_HAVE`/`MUST_NOT` 가 검사 — 둘과 `THIRD_PARTY_NOTICES.txt` 를 함께 맞춘다.
-15. `.iss` 와 `installer/docs/*.txt` 는 UTF-8 BOM + CRLF (Inno 는 BOM 이 있어야 한글을 읽음, `.gitattributes` 참고).
-16. 새 외부 의존성은 `installer/docs/THIRD_PARTY_NOTICES.txt` 고지 + `installer/docs/licenses/` 라이선스 원문 추가.
+15. 캡처나 단축키가 띄우는 창(정지 화면, 핀, 표시 도구, 안내)은 `show()` 뒤에 `_unblock_from_dialog()` 를 부른다. 안 부르면 설정 창이 열려 있을 때 입력을 받지 못하는 창이 화면을 덮는다.
+16. `.iss` 와 `installer/docs/*.txt` 는 UTF-8 BOM + CRLF (Inno 는 BOM 이 있어야 한글을 읽음, `.gitattributes` 참고).
+17. 새 외부 의존성은 `installer/docs/THIRD_PARTY_NOTICES.txt` 고지 + `installer/docs/licenses/` 라이선스 원문 추가.
 
 ---
 
@@ -529,7 +538,7 @@ sequenceDiagram
 | 바꿀 것 | 고칠 곳 |
 |---|---|
 | **UI 문구** | 번역 테이블 없음 — `pincapture.py` 안의 리터럴. 위치: `_excepthook`, `_handle_missing_deps`, `SelectionOverlay.paintEvent`(안내 태그), `PinWindow`(툴팁·`contextMenuEvent`), `PreviewPane.paintEvent`, `create_shortcut`, `SettingsDialog`, `MainToolbar` 의 `_build_ui`·`_update_tooltips`·`_build_tray`·`closeEvent`·`_capture_blocked`·`_notify`·`_refresh_info`·`_copy_selected`·`_save_selected_as`. 말투는 해요체로 통일하는 중 (예전 문구는 반말). 시험이 일부 문구를 검사: `tests/test_history.py`(`"2개 선택"`, `"목록에서 제거 (2)"`, `"아직 캡처가 없어"`), `tests/test_capture_blocked.py`(`"전자문서"`, `"닫"`, 버튼에 `"다시 시작"` 없음). 버튼·메뉴 이름을 바꾸면 `installer/docs/사용법.txt` 와 `docs/images/*.png`(13절 방법으로 다시 생성)도. 설치 프로그램 문구는 `installer/PinCapture.iss` 에 따로 |
-| **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `HOTKEY_LABELS` (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
+| **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 (`_try_capture` 를 거쳐 부른다) ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `HOTKEY_LABELS` (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
 | **새 설정** | ① `DEFAULTS` 에 키 (기존 사용자는 `load_config` 병합으로 자동 기본값) ② `SettingsDialog.__init__` 에 위젯, `_accept` 에서 `cfg` 에 기록 ③ 쓰는 곳에서 `self.cfg["키"]` ④ 시험 픽스처가 끄거나 고정해야 하면 `tests/conftest.py` 의 `toolbar` 의 `cfg.update` ⑤ 2절 표, `사용법.txt` |
 | **새 트레이 메뉴 항목** | `MainToolbar._build_tray` 에 `m.addAction(문구, 슬롯)`. 트레이가 없는 환경(`_tray is None`)에서도 같은 기능에 닿을 길이 필요하면 메인 창 버튼도 |
 | **단축키 형식·파싱** | 설정 파일 형식은 `<ctrl>+<alt>+a` (0.10.4 까지 쓴 pynput 문법과 같음. 예전 설정 파일을 계속 읽어야 함). 읽기: `_read_hotkey` 와 그 위의 키 이름 표. 등록·건너뛰기: `HotkeyManager.restart`. 겹친 조합 가로채기: `_HotkeyFilter`. 입력 검사: `SettingsDialog._accept`. 안내 문구: `SettingsDialog.__init__` 의 placeholder·`tip`, 실패 이유는 `hotkey_failure_text`. 기본값: `DEFAULTS["hotkeys"]`. 표시: `hotkey_label`. 시험: `tests/test_hotkeys.py` |

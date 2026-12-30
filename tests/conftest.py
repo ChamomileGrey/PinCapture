@@ -30,6 +30,7 @@ os.environ["PINCAP_RECENT_DIR"] = str(_HOME / "recent-pins")
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QEventLoop, QTimer        # noqa: E402
+from PySide6.QtGui import QColor, QGuiApplication, QPixmap   # noqa: E402
 from PySide6.QtWidgets import QApplication           # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
@@ -45,6 +46,18 @@ def spin(ms: int) -> None:
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
     loop.exec()
+
+
+def gray(screen) -> QPixmap:
+    """Stands in for a picture of that monitor. Offscreen a real one would be black, which counts as blocked."""
+    pixmap = QPixmap(screen.geometry().size())
+    pixmap.fill(QColor(120, 130, 140))
+    return pixmap
+
+
+def frozen_screens() -> list:
+    return [w for w in QApplication.topLevelWidgets()
+            if isinstance(w, (pincapture.SelectionOverlay, pincapture.InspectOverlay)) and w.isVisible()]
 
 
 @pytest.fixture(scope="session")
@@ -82,6 +95,19 @@ def toolbar(pc, tmp_path, monkeypatch):
         box.hide()
     tb.hide()
     spin(50)
+
+
+@pytest.fixture
+def shown(pc, toolbar, monkeypatch):
+    """The main window is open, and hides itself while capturing (the default setting). Two monitors."""
+    screen = QGuiApplication.primaryScreen()
+    monkeypatch.setattr(pc.QGuiApplication, "screens", staticmethod(lambda: [screen, screen]))
+    monkeypatch.setattr(pc, "grab_screen_raw", gray)
+    toolbar.cfg["hide_during_capture"] = True
+    toolbar.show()
+    yield toolbar
+    for left in frozen_screens():
+        left.close()
 
 
 # pytest's verdict, captured once the session has actually run.
