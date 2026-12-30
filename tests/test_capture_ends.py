@@ -4,36 +4,12 @@ open, and the main window that was hidden for the capture comes back.
 Before this, closing the frozen screen with Alt+F4, or an error while capturing, left `_capturing` on.
 Every later hotkey and button press was then ignored until PinCapture was restarted."""
 import pytest
-from PySide6.QtGui import QColor, QGuiApplication, QPixmap
-from PySide6.QtWidgets import QApplication
 
-from conftest import spin
-
-
-def _gray(screen):
-    pixmap = QPixmap(screen.geometry().size())
-    pixmap.fill(QColor(120, 130, 140))
-    return pixmap
+from conftest import frozen_screens, gray, spin
 
 
 def _broken(*_args, **_kwargs):
     raise RuntimeError("Internal C++ object (QScreen) already deleted.")
-
-
-def _frozen_screens(pc):
-    return [w for w in QApplication.topLevelWidgets()
-            if isinstance(w, (pc.SelectionOverlay, pc.InspectOverlay)) and w.isVisible()]
-
-
-@pytest.fixture
-def shown(pc, toolbar, monkeypatch):
-    """The main window is open, and hides itself while capturing (the default setting). Two monitors."""
-    screen = QGuiApplication.primaryScreen()
-    monkeypatch.setattr(pc.QGuiApplication, "screens", lambda: [screen, screen])
-    monkeypatch.setattr(pc, "grab_screen_raw", _gray)
-    toolbar.cfg["hide_during_capture"] = True
-    toolbar.show()
-    return toolbar
 
 
 def _start(toolbar, mode):
@@ -48,9 +24,9 @@ def _start(toolbar, mode):
 def _assert_released(pc, toolbar, monkeypatch):
     assert toolbar._capturing is False
     assert toolbar._session is None
-    assert _frozen_screens(pc) == []
+    assert frozen_screens() == []
     assert toolbar.isVisible(), "the main window stayed hidden"
-    monkeypatch.setattr(pc, "grab_screen_raw", _gray)
+    monkeypatch.setattr(pc, "grab_screen_raw", gray)
     before = len(toolbar.history)
     toolbar.capture("full")
     spin(300)
@@ -61,7 +37,7 @@ def _assert_released(pc, toolbar, monkeypatch):
 def test_closing_a_frozen_screen_cancels_the_capture(pc, shown, monkeypatch, mode):
     """Alt+F4 closes only the window that has the keyboard; the one on the other monitor must go too."""
     _start(shown, mode)
-    frozen = _frozen_screens(pc)
+    frozen = frozen_screens()
     assert len(frozen) == 2
     assert frozen[0].close()                            # what Qt does when Windows asks a window to close
     assert shown.history == [] and shown._pins == []
@@ -74,12 +50,12 @@ def test_finishing_normally_is_not_also_a_cancel(pc, shown):
     finish = shown._finish
     shown._finish = lambda img, gpos, pin: (ended.append(img is not None), finish(img, gpos, pin=pin))
     _start(shown, "region")
-    chosen = _frozen_screens(pc)[0]
-    chosen.selected.emit(_gray(chosen._screen).toImage(), chosen.pos())
+    chosen = frozen_screens()[0]
+    chosen.selected.emit(gray(chosen._screen).toImage(), chosen.pos())
     spin(50)
     assert ended == [True]
     assert len(shown.history) == 1
-    assert _frozen_screens(pc) == []
+    assert frozen_screens() == []
 
 
 @pytest.mark.parametrize("mode", ["region", "pin", "window", "full"])
@@ -96,7 +72,7 @@ def test_a_failed_grab_ends_the_capture_and_says_so(pc, shown, monkeypatch, mode
 def test_a_frozen_screen_that_fails_to_open_takes_the_others_with_it(pc, shown, monkeypatch):
     class Second(pc.SelectionOverlay):
         def __init__(self, screen, frozen):
-            if _frozen_screens(pc):
+            if frozen_screens():
                 raise RuntimeError("second monitor")
             super().__init__(screen, frozen)
 
@@ -119,8 +95,8 @@ def test_a_failure_after_the_choice_brings_the_window_back(pc, shown, monkeypatc
     with monkeypatch.context() as m:
         m.setattr(shown, "_make_pin", _broken)
         _start(shown, "pin")
-        chosen = _frozen_screens(pc)[0]
-        chosen.selected.emit(_gray(chosen._screen).toImage(), chosen.pos())
+        chosen = frozen_screens()[0]
+        chosen.selected.emit(gray(chosen._screen).toImage(), chosen.pos())
         spin(50)
     assert "못했어요" in shown._last_notice
     _assert_released(pc, shown, monkeypatch)

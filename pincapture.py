@@ -1149,6 +1149,25 @@ class SelectionOverlay(QWidget):
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
 
+def _unblock_from_dialog(widget) -> None:
+    """설정처럼 닫을 때까지 다른 창을 막는 창이 열려 있어도, 이 창은 입력을 받게 한다. show() 뒤에 부른다.
+
+    막힌 채로 두면 모니터를 덮은 정지 화면이 드래그도 Esc 도 받지 못한다. Qt 는 막는 창에 딸린
+    창(transient child)은 막지 않는다. show() 전에 부르면 Windows 에서도 딸린 창이 되어,
+    핀의 앞뒤 순서와 '항상 위'까지 그 창을 따라간다.
+    """
+    dialog = QGuiApplication.modalWindow()
+    if dialog is not None:
+        widget.windowHandle().setTransientParent(dialog)
+
+
+def _close_menus() -> None:
+    """열려 있는 메뉴를 닫는다. 정지 화면에 가려진 메뉴가 첫 Esc 를 가져가지 않게 한다."""
+    menu = QApplication.activePopupWidget()
+    while menu is not None and menu.close() and not menu.isVisible():
+        menu = QApplication.activePopupWidget()
+
+
 def _show_overlay(widget) -> None:
     """정지 화면을 메인 창·핀보다 앞에 두고 키보드 포커스를 준다.
 
@@ -1192,12 +1211,14 @@ class RegionCaptureSession(QObject):
             self._done = True
             QTimer.singleShot(0, self._emit_blocked)
             return
+        _close_menus()
         for screen, frozen in zip(screens, frozens):
             ov = SelectionOverlay(screen, frozen)
             ov.selected.connect(self._on_selected)
             ov.canceled.connect(self._on_canceled)
             self._overlays.append(ov)
             ov.show()
+            _unblock_from_dialog(ov)
             ov.raise_()
         cur = screen_under_cursor()
         for ov in self._overlays:
@@ -1517,12 +1538,14 @@ class ScreenInspectSession(QObject):
             self._done = True
             QTimer.singleShot(0, self._emit_blocked)
             return
+        _close_menus()
         for screen, frozen in zip(screens, frozens):
             ov = InspectOverlay(screen, frozen, self._mode)
             ov.picked.connect(self._on_picked)
             ov.canceled.connect(self._on_canceled)
             self._overlays.append(ov)
             ov.show()
+            _unblock_from_dialog(ov)
             ov.raise_()
         cur = screen_under_cursor()
         shown = False
@@ -4209,6 +4232,8 @@ class PinWindow(QWidget):
             self._markup_bar["widget"] = self._bar
         self._bar.sync()
         self._bar.show()
+        for window in (self, self._bar):
+            _unblock_from_dialog(window)
         self._watch_screens(True)
         self._place_markup_bar()
 
@@ -5063,6 +5088,8 @@ if IS_WINDOWS:
             return False          # offscreen 등: winId 가 실제 HWND 가 아니므로 Win32 에 넘기지 않음
         u = _ct.windll.user32
         k = _ct.windll.kernel32
+        if not u.IsWindowEnabled(_wt.HWND(hwnd)):
+            hwnd = u.GetLastActivePopup(_wt.HWND(hwnd))             # 막힌 창 대신, 그 창을 막는 Windows 파일 창
         h = _wt.HWND(hwnd)
 
         def is_fg() -> bool:
@@ -6154,11 +6181,19 @@ class MainToolbar(QWidget):
         if self.isMinimized():
             self.showNormal()
         self.raise_()
+        # 설정처럼 이 창을 막는 창이 열려 있으면 그 창이 맨 앞이다. 이 창에 가려지면 닫지 못해 계속 막힌다
+        front = QApplication.activeModalWidget() or self
+        while front.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
+            front = front.parentWidget() or self    # Windows 파일 창은 Qt 창이 화면에 없다. 그 창을 연 창을 쓴다
+        if front is not self:
+            front.raise_()
         if IS_WINDOWS:
-            if not force_foreground(int(self.winId())) and _retry > 0:
+            if force_foreground(int(front.winId())):
+                return
+            if _retry > 0:
                 QTimer.singleShot(150, lambda: self._bring_to_front(_retry - 1))
                 return
-        self.activateWindow()
+        front.activateWindow()
 
     def _toggle_window(self):
         if self.isVisible():
@@ -6376,12 +6411,7 @@ class MainToolbar(QWidget):
             self._show_notice("이미 화면을 고르고 있어요.")
             return
         self._capturing = True
-        self._was_visible = self.isVisible()
-        delay = 30
-        if self.cfg.get("hide_during_capture") and self._was_visible:
-            self.hide()
-            delay = 220
-        QTimer.singleShot(delay, lambda m=mode: self._run_inspect(m))
+        QTimer.singleShot(self._hide_for_capture(), lambda m=mode: self._run_inspect(m))
 
     def _run_inspect(self, mode: str):
         try:
@@ -6482,16 +6512,23 @@ class MainToolbar(QWidget):
             self._show_notice("클릭 통과 중인 핀이 없어요.")
         return n
 
+    def _hide_for_capture(self) -> int:
+        """이 창이 캡처에 찍히지 않게 숨기고, 화면을 찍기 전에 기다릴 시간(ms)을 돌려준다.
+
+        설정처럼 이 창을 막는 창이 열려 있으면 숨기지 않는다. 다시 보일 때 그 창 앞으로 나와 가린다.
+        """
+        self._was_visible = self.isVisible()
+        if not (self.cfg.get("hide_during_capture") and self._was_visible) or QApplication.activeModalWidget():
+            return 30
+        self.hide()
+        return 220
+
     def capture(self, mode: str):
         """mode: region | window | full | pin"""
         if self._capturing:
             return
         self._capturing = True
-        self._was_visible = self.isVisible()
-        delay = 30
-        if self.cfg["hide_during_capture"] and self._was_visible:
-            self.hide()   # 이 창이 캡처에 찍히지 않게
-            delay = 220
+        delay = self._hide_for_capture()
         if mode == "region":
             QTimer.singleShot(delay, lambda: self._try_capture(self._run_region, pin=False))
         elif mode == "pin":
@@ -6595,6 +6632,7 @@ class MainToolbar(QWidget):
             box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self._blocked_box = box
         box.show()
+        _unblock_from_dialog(box)
         box.raise_()
         box.activateWindow()
         if IS_WINDOWS:
@@ -6686,6 +6724,7 @@ class MainToolbar(QWidget):
             g = scr.availableGeometry()
             pin.move(g.center() - QPoint(pin.width() // 2, pin.height() // 2))
         pin.show()
+        _unblock_from_dialog(pin)
         pin.raise_()
         self._sync_pin_tools()
         return pin

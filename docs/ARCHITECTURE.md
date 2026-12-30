@@ -155,6 +155,7 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 
 `RegionCaptureSession` — 모든 모니터에 오버레이를 띄우고 첫 결과 하나만 받는다.
 - `start()`: 모니터마다 `grab_screen_raw`. 모니터가 없거나 도중에 실패하면 띄운 오버레이를 닫고 예외를 그대로 올린다 (`MainToolbar._try_capture` 가 받는다). `screens_capture_blocked(frozens)` 면 오버레이를 **띄우지 않고** `QTimer.singleShot(0, _emit_blocked)`.
+- 설정 창처럼 다른 창을 막는 창(모달)이 열려 있어도 오버레이가 입력을 받도록, 띄운 뒤 `_unblock_from_dialog(widget)` 로 그 창에 딸리게 한다 (`setTransientParent`. Qt 는 막는 창에 딸린 창은 막지 않는다). `show()` 전에 부르면 Windows 에서도 딸린 창(owned)이 되므로 뒤에 부른다. 열려 있는 메뉴는 `_close_menus()` 로 먼저 닫는다 — 가려진 메뉴가 첫 `Esc` 를 가져간다. 스포이트·자도 같다.
 - `_emit_blocked()`: `finished(None, None)` 먼저(캡처 상태 해제·창 복구), 그다음 `blocked()`.
 - `_on_selected` / `_on_canceled`: `_done` 으로 한 번만 처리 → `_cleanup()` (시그널 막고 모두 `close`) → `finished(img, gpos)` 또는 `finished(None, None)`.
 - 모니터를 가로지르는 선택은 불가 (오버레이가 모니터별).
@@ -233,6 +234,8 @@ Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 등
 
 Alt 키를 대신 눌러 주는 방법은 쓰지 않는다. 다른 앱에 Alt 가 들어가고, 등록한 단축키로도 읽힌다.
 
+받은 창을 Windows 파일 창이 막고 있으면(`IsWindowEnabled` 가 거짓) 그 창 대신 파일 창을 앞으로 보낸다 (`GetLastActivePopup`). 막힌 창은 전경이 되지 못한다.
+
 Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId()` 가 실제 HWND 가 아니기 때문. Windows 가 아니면 세 함수 모두 `False` 를 돌려주는 대체 구현.
 
 ---
@@ -288,7 +291,7 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 - `_build_tray()` / `_tray_menu()`: 창 열기·숨기기 / 캡처 4종 / 빠른 안내·설정·정보·후원하기 / 다시 시작 / 종료. 후원하기는 `open_kofi()` 만 호출한다. 클릭·더블클릭(`_on_tray_activated`) = `_toggle_window`. `QSystemTrayIcon.isSystemTrayAvailable()` 가 거짓이면(offscreen) `_tray` 는 `None` — 트레이를 쓰는 코드는 `None` 을 확인할 것. 메뉴 구성은 `_tray_menu()` 로 트레이 없이도 만들 수 있다.
 - `closeEvent`: 트레이가 있으면 닫지 않고 숨김 + 첫 번째만 안내 알림. 없으면 `quit_app()`.
 - `keyPressEvent`: `Esc` = 숨김 (트레이가 있을 때).
-- `_bring_to_front(_retry=3)`: `show` → `raise_` → Windows 면 `force_foreground`, 실패 시 150 ms 뒤 재시도 → `activateWindow`.
+- `_bring_to_front(_retry=3)`: `show` → `raise_` → 이 창을 막는 창(설정 등)이 열려 있으면 그 창을 다시 앞에 → Windows 면 `force_foreground`, 실패 시 150 ms 뒤 재시도 → 그래도 안 되거나 Windows 가 아니면 `activateWindow`. 메인 창이 설정 창을 가리면 둘 다 누를 수 없게 된다.
 - `_save_geometry()`: 위치·크기를 `cfg` 에 넣고 `save_config`.
 
 ### 12.4 중복 실행 수신
@@ -300,7 +303,7 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 
 ```
 _on_hotkey / 버튼 / 트레이 / --region 등
-  → capture(mode)              # _capturing 이면 무시, 필요하면 hide(), 타이머
+  → capture(mode)              # _capturing 이면 무시, 필요하면 hide() (_hide_for_capture), 타이머
     → _try_capture(...)        # 아래 단계에서 예외가 나면 _abort_capture() 로 정리하고 안내
       → _run_region(pin) | _run_window() | _run_full()
         → _finish(img, gpos, pin)   # 반드시 정확히 한 번
@@ -313,6 +316,8 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `pin` | `_run_region(pin=True)` | 같음 | 같음 | 같음 | 같음 | `pin_autosave` |
 | `window` | `_run_window()` | 최소 150 ms | `capture_active_window(_own_hwnds(), _last_ext_hwnd)` | 결과가 순검정 **이고** 모든 모니터도 순검정 (정말 검은 창은 그대로 캡처) | 없음 → 모니터 가운데 | `autosave` |
 | `full` | `_run_full()` | 30/220 ms | `grab_screen_raw(screen_under_cursor())` | 이 모니터가 순검정일 때만 전체 확인 | 모니터 좌상단 | `autosave` |
+
+`_hide_for_capture()`: `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다. 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
 
 `_finish(img, gpos, pin)`:
 1. `_session = None`, `_capturing = False`.
@@ -522,8 +527,9 @@ sequenceDiagram
 12. `set_window_taskbar_identity` 는 메인 창을 처음 `show()` 하기 전에.
 13. `APP_VERSION = "X.Y.Z"` 줄 형식 유지 (큰따옴표, `=` 양쪽 공백 한 칸). `build.py` 와 CI 태그 검사가 정규식으로 읽는다.
 14. 빌드는 PyInstaller **onedir** 유지 (onefile 은 시작 6~14초, onedir 약 3초). 안 쓰는 Qt 플러그인은 `PinCapture.spec` 의 `DROP` 에서 빼고 `build.py` 의 `MUST_HAVE`/`MUST_NOT` 가 검사 — 둘과 `THIRD_PARTY_NOTICES.txt` 를 함께 맞춘다.
-15. `.iss` 와 `installer/docs/*.txt` 는 UTF-8 BOM + CRLF (Inno 는 BOM 이 있어야 한글을 읽음, `.gitattributes` 참고).
-16. 새 외부 의존성은 `installer/docs/THIRD_PARTY_NOTICES.txt` 고지 + `installer/docs/licenses/` 라이선스 원문 추가.
+15. 캡처나 단축키가 띄우는 창(정지 화면, 핀, 표시 도구, 안내)은 `show()` 뒤에 `_unblock_from_dialog()` 를 부른다. 안 부르면 설정 창이 열려 있을 때 입력을 받지 못하는 창이 화면을 덮는다.
+16. `.iss` 와 `installer/docs/*.txt` 는 UTF-8 BOM + CRLF (Inno 는 BOM 이 있어야 한글을 읽음, `.gitattributes` 참고).
+17. 새 외부 의존성은 `installer/docs/THIRD_PARTY_NOTICES.txt` 고지 + `installer/docs/licenses/` 라이선스 원문 추가.
 
 ---
 
