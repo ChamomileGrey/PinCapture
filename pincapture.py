@@ -286,7 +286,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon,
-    QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut,
+    QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QWindow,
 )
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
@@ -1149,16 +1149,21 @@ class SelectionOverlay(QWidget):
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
 
-def _unblock_from_dialog(widget) -> None:
-    """설정처럼 닫을 때까지 다른 창을 막는 창이 열려 있어도, 이 창은 입력을 받게 한다. show() 뒤에 부른다.
+def _unblock_from_dialog(*widgets) -> None:
+    """설정처럼 닫을 때까지 다른 창을 막는 창이 열려 있어도, 이 창들은 입력을 받게 한다. show() 뒤에 부른다.
 
     막힌 채로 두면 모니터를 덮은 정지 화면이 드래그도 Esc 도 받지 못한다. Qt 는 막는 창에 딸린
     창(transient child)은 막지 않는다. show() 전에 부르면 Windows 에서도 딸린 창이 되어,
     핀의 앞뒤 순서와 '항상 위'까지 그 창을 따라간다.
+
+    이 창들이 연 창이면(핀의 색 고르기) 그대로 둔다. 서로의 부모가 되면 Qt 가 끝없이 돈다.
     """
     dialog = QGuiApplication.modalWindow()
-    if dialog is not None:
-        widget.windowHandle().setTransientParent(dialog)
+    windows = [w.windowHandle() for w in widgets]
+    if dialog is None or any(w.isAncestorOf(dialog, QWindow.AncestorMode.IncludeTransients) for w in windows):
+        return
+    for window in windows:
+        window.setTransientParent(dialog)
 
 
 def _close_menus() -> None:
@@ -4232,8 +4237,7 @@ class PinWindow(QWidget):
             self._markup_bar["widget"] = self._bar
         self._bar.sync()
         self._bar.show()
-        for window in (self, self._bar):
-            _unblock_from_dialog(window)
+        _unblock_from_dialog(self, self._bar)
         self._watch_screens(True)
         self._place_markup_bar()
 

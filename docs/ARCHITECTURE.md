@@ -155,7 +155,7 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 
 `RegionCaptureSession` — 모든 모니터에 오버레이를 띄우고 첫 결과 하나만 받는다.
 - `start()`: 모니터마다 `grab_screen_raw`. 모니터가 없거나 도중에 실패하면 띄운 오버레이를 닫고 예외를 그대로 올린다 (`MainToolbar._try_capture` 가 받는다). `screens_capture_blocked(frozens)` 면 오버레이를 **띄우지 않고** `QTimer.singleShot(0, _emit_blocked)`.
-- 설정 창처럼 다른 창을 막는 창(모달)이 열려 있어도 오버레이가 입력을 받도록, 띄운 뒤 `_unblock_from_dialog(widget)` 로 그 창에 딸리게 한다 (`setTransientParent`. Qt 는 막는 창에 딸린 창은 막지 않는다). `show()` 전에 부르면 Windows 에서도 딸린 창(owned)이 되므로 뒤에 부른다. 열려 있는 메뉴는 `_close_menus()` 로 먼저 닫는다 — 가려진 메뉴가 첫 `Esc` 를 가져간다. 스포이트·자도 같다.
+- 설정 창처럼 다른 창을 막는 창(모달)이 열려 있어도 오버레이가 입력을 받도록, 띄운 뒤 `_unblock_from_dialog(*widgets)` 로 그 창에 딸리게 한다 (`setTransientParent`. Qt 는 막는 창에 딸린 창은 막지 않는다). `show()` 전에 부르면 Windows 에서도 딸린 창(owned)이 되므로 뒤에 부른다. 핀이 연 색 고르기처럼 이미 그 핀에 딸린 창이면 그대로 둔다. 서로 부모가 되면 Qt 가 끝없이 돈다. 열려 있는 메뉴는 `_close_menus()` 로 먼저 닫는다 — 가려진 메뉴가 첫 `Esc` 를 가져간다. 스포이트·자도 같다.
 - `_emit_blocked()`: `finished(None, None)` 먼저(캡처 상태 해제·창 복구), 그다음 `blocked()`.
 - `_on_selected` / `_on_canceled`: `_done` 으로 한 번만 처리 → `_cleanup()` (시그널 막고 모두 `close`) → `finished(img, gpos)` 또는 `finished(None, None)`.
 - 모니터를 가로지르는 선택은 불가 (오버레이가 모니터별).

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu
 
@@ -128,6 +128,22 @@ def test_drawing_on_an_older_pin(shown, settings):
     assert len(pin._marks) == 1
     _click(pin._bar._undo)
     assert pin._marks == []
+
+
+def test_the_dialog_of_a_pin_stays_its_child(shown):
+    """The hotkey starts drawing while the pin's own color dialog is open. As each other's parent, the two
+    made Qt go round in circles as soon as one more dialog opened."""
+    image = QImage(200, 150, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    pin = shown._make_pin(image, QPoint(100, 100))
+    pin.begin_markup("pen")
+    dialog = pin._markup_color_dialog(QColor("red"))
+    dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+    dialog.show()
+    shown.start_pin_markup()
+    parents = [window.windowHandle().transientParent() for window in (dialog, pin, pin._bar)]
+    dialog.close()
+    assert parents == [pin.windowHandle(), None, None]
 
 
 def test_the_blocked_capture_notice_can_be_closed(shown, settings):
