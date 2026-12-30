@@ -1,4 +1,4 @@
-# PinCapture installer build — v0.9.0 — one command from source to setup.exe
+# PinCapture installer build — v0.10.5 — one command from source to setup.exe
 # Created: 2026-10-22 by Claude Opus 5.5 via Claude Code
 # Install path: D:/Tools/PinCapture/installer/build.py
 # Changelog:
@@ -12,6 +12,7 @@
 #   v0.10.0 2026-10-27 Grok 4.7 — bundle check rejects the optional formula runtime and weights
 #   v0.8.0 2026-10-26 Grok 4.7 — if installer/build is locked, say which PinCapture.exe to close;
 #                     smoke test runs in an isolated home (own config.json and save_dir)
+#   v0.10.5 2026-12-30 Claude Code — bundle check no longer expects pynput (removed from the app)
 """
 Build PinCapture-Setup-<version>.exe.
 
@@ -27,7 +28,7 @@ Steps
   6. Inno Setup (ISCC) compile PinCapture.iss      -> output/PinCapture-Setup-<version>.exe
   7. Print size and SHA-256 of the setup file (publish the hash with the download).
 
-Requires: Python 3.13 with PySide6, pynput, pyinstaller, pillow; Inno Setup 6.
+Requires: Python 3.13 with PySide6, pyinstaller, pillow; Inno Setup 6.
 """
 import hashlib
 import json
@@ -141,7 +142,7 @@ def find_iscc() -> Path:
 MUST_HAVE = ["PinCapture.exe", "_internal/PySide6/Qt6Core.dll", "_internal/PySide6/Qt6Gui.dll",
              "_internal/PySide6/Qt6Widgets.dll", "_internal/PySide6/Qt6Network.dll",
              "_internal/PySide6/plugins/platforms/qwindows.dll", "_internal/PySide6/plugins/imageformats/qjpeg.dll",
-             "_internal/PySide6/plugins/imageformats/qico.dll", "_internal/pynput/keyboard/_win32.py"]
+             "_internal/PySide6/plugins/imageformats/qico.dll"]
 MUST_NOT = ["libssl-3-x64.dll", "libcrypto-3-x64.dll", "qopensslbackend.dll", "qtiff.dll", "qwebp.dll",
             "qsvg.dll", "opengl32sw.dll", "qt6pdf.dll"]
 # Optional formula model (233,421,946 bytes) and its runtime stay out of the base installer.

@@ -4,7 +4,7 @@
 
 ![핀캡처 메인 창: 위쪽 캡처 버튼, 가운데 방금 캡처, 오른쪽 이전 캡처 목록](docs/images/screenshot-main.png)
 
-- 현재 버전: **0.10.3** (`pincapture.py`의 `APP_VERSION`)
+- 현재 버전: **0.10.5** (`pincapture.py`의 `APP_VERSION`)
 - 만든 이: **캐모마일그레이 (ChamomileGrey)**
 - 대상: Windows 10 / 11, 64비트(x64)
 - 계정·광고 없음. 앱은 네트워크에 연결하지 않고, 후원하기를 누를 때만 기본 브라우저를 엽니다.
@@ -67,7 +67,7 @@
 받은 파일이 올라온 파일과 같은지 확인하려면 Releases에 함께 올라온 `PinCapture-Setup-<버전>.sha256.txt`의 값과 비교합니다.
 
 ```powershell
-Get-FileHash .\PinCapture-Setup-0.10.3.exe -Algorithm SHA256
+Get-FileHash .\PinCapture-Setup-0.10.5.exe -Algorithm SHA256
 ```
 
 - **업데이트**: 새 설치 파일을 실행하면 됩니다. 실행 중인 핀캡처는 자동으로 닫히고 설정은 유지됩니다. 이때 화면의 핀과 파일로 저장하지 않은 캡처는 사라집니다.
@@ -86,7 +86,7 @@ Get-FileHash .\PinCapture-Setup-0.10.3.exe -Algorithm SHA256
 
 ## 개인정보
 
-평소에 핀캡처는 네트워크에 연결하지 않습니다. 업데이트 확인, 사용 통계, 오류 보고 전송 기능이 없습니다. 수식 기능의 **설치**를 눌렀을 때만 릴리스의 수식 구성 요소를 받습니다. 단축키를 감지하려고 키보드 입력을 확인하지만, 입력 내용을 저장하거나 보내지 않습니다. **후원하기**는 기본 브라우저로 Ko-fi 페이지만 열 뿐, 앱이 그 페이지를 읽거나 정보를 보내지 않습니다.
+평소에 핀캡처는 네트워크에 연결하지 않습니다. 업데이트 확인, 사용 통계, 오류 보고 전송 기능이 없습니다. 수식 기능의 **설치**를 눌렀을 때만 릴리스의 수식 구성 요소를 받습니다. 단축키는 조합만 Windows에 등록해 두고 그 조합이 눌렸다는 신호만 받습니다. 다른 프로그램이 같은 조합을 먼저 등록해 둔 경우에만 눌린 키가 그 조합인지 확인하며, 입력한 내용은 저장하거나 보내지 않습니다. **후원하기**는 기본 브라우저로 Ko-fi 페이지만 열 뿐, 앱이 그 페이지를 읽거나 정보를 보내지 않습니다.
 
 핀캡처가 직접 파일을 쓰는 곳은 아래가 전부입니다(`~`는 `C:\Users\<사용자>`).
 
@@ -119,9 +119,11 @@ Get-FileHash .\PinCapture-Setup-0.10.3.exe -Algorithm SHA256
 
 **2. 단축키가 안 먹음**
 
-- 다른 프로그램(예: 카카오톡)과 조합이 겹치면 설정에서 다른 조합으로 바꿉니다. 형식은 `<ctrl>+<alt>+a`, `<print_screen>`처럼 씁니다.
-- 관리자 권한으로 실행된 창이 앞에 있으면 Windows 보안 정책 때문에 단축키가 전달되지 않을 수 있습니다.
-- 설정 창의 **전역 단축키** 제목 옆에 "(현재 사용 불가)"가 보이면 로그에서 `[hotkey]`로 시작하는 줄을 확인합니다.
+- **설정**의 전역 단축키에 지금 쓸 수 없는 단축키와 이유가 나옵니다. 형식은 `<ctrl>+<alt>+a`, `Ctrl+Alt+A`, `<print_screen>`처럼 씁니다.
+- 다른 프로그램(예: 카카오톡)이나 Windows가 먼저 쓰던 조합도 핀캡처가 켜져 있는 동안에는 핀캡처가 먼저 받습니다. 핀캡처를 끄면 바로 그쪽으로 돌아갑니다. `Win+L`과 `Ctrl+Alt+Delete`는 Windows만 쓸 수 있습니다.
+- `<print_screen>`이 안 되면 Windows 설정의 **접근성 → 키보드**에서 화면 캡처 열기를 끕니다.
+- 관리자 권한으로 실행된 창이 앞에 있으면 겹친 조합을 먼저 받지 못합니다. 키 바꾸기 도구나 전체 화면 원격 데스크톱처럼 키를 직접 가로채는 프로그램을 쓰는 동안에도 그럴 수 있습니다. 이때는 트레이 메뉴로 캡처합니다.
+- 반대로 다른 프로그램에서 쓰던 `Ctrl+Alt+…` 조합이 안 먹으면 핀캡처와 겹친 것입니다. 핀캡처에 지정한 조합은 앞에 있는 프로그램에 전달되지 않으므로, 핀캡처 설정에서 그 단축키를 바꾸거나 비웁니다.
 
 **3. 실행이 안 되거나 바로 꺼짐: 로그 확인**
 
@@ -140,7 +142,7 @@ Get-FileHash .\PinCapture-Setup-0.10.3.exe -Algorithm SHA256
 | 설치 파일 빌드 | `py -3.13 installer\build.py` → `installer\output\PinCapture-Setup-<버전>.exe` |
 | 앱 폴더까지만 빌드 | `py -3.13 installer\build.py --no-setup` |
 
-- 버전은 `requirements*.txt`에 고정되어 있습니다(PySide6 6.11.2, pynput 1.8.2, PyWinRT 3.2.1, PyInstaller 6.22.3).
+- 버전은 `requirements*.txt`에 고정되어 있습니다(PySide6 6.11.2, PyWinRT 3.2.1, PyInstaller 6.22.3).
 - 설치 파일을 만들려면 [Inno Setup 6](https://jrsoftware.org/isinfo.php)이 필요합니다.
 - 소스 실행과 설치판은 같은 `~/.pincapture` 설정을 쓰고, 동시에 하나만 실행됩니다. 설치판이 떠 있으면 소스 실행은 기존 창만 앞으로 가져오므로 먼저 트레이에서 종료하거나 `--quit`으로 끕니다.
 
@@ -174,12 +176,11 @@ Get-FileHash .\PinCapture-Setup-0.10.3.exe -Algorithm SHA256
 
 **핀캡처 자체 코드는 All rights reserved입니다.** 누구나 개인적·상업적 목적으로 무료로 쓸 수 있지만, 코드의 재배포·수정·판매는 허락 없이 할 수 없습니다. 자세한 조건은 [LICENSE](LICENSE)를 보세요. 이 저장소의 공개는 코드 열람을 위한 것이며 오픈소스 라이선스를 부여하지 않습니다.
 
-설치 파일에 포함된 오픈소스 구성 요소(Qt / PySide6, pynput, six, PyWinRT, Python 런타임 등)의 고지와 라이선스 전문은 [installer/docs/THIRD_PARTY_NOTICES.txt](installer/docs/THIRD_PARTY_NOTICES.txt)와 [installer/docs/licenses/](installer/docs/licenses/)에 있습니다. PySide6와 pynput은 LGPL-3.0이며, 설치본에서 별도 파일로 들어 있어 사용자가 교체할 수 있습니다. 글자 복사에 쓰는 PyWinRT는 MIT입니다. 수식 모드는 선택입니다. 모델(PaddlePaddle PP-FormulaNet_plus-S, Apache-2.0)과 런타임(ONNX Runtime MIT, tokenizers Apache-2.0, NumPy BSD-3-Clause, PyYAML MIT)은 기본 설치 파일에 들어 있지 않고, 설치를 눌렀을 때 받는 별도 zip에만 있습니다. pix2tex 가중치(CC BY-NC-SA)는 쓰지 않습니다.
+설치 파일에 포함된 오픈소스 구성 요소(Qt / PySide6, PyWinRT, Python 런타임 등)의 고지와 라이선스 전문은 [installer/docs/THIRD_PARTY_NOTICES.txt](installer/docs/THIRD_PARTY_NOTICES.txt)와 [installer/docs/licenses/](installer/docs/licenses/)에 있습니다. PySide6는 LGPL-3.0이며, 설치본에서 별도 파일로 들어 있어 사용자가 교체할 수 있습니다. 글자 복사에 쓰는 PyWinRT는 MIT입니다. 수식 모드는 선택입니다. 모델(PaddlePaddle PP-FormulaNet_plus-S, Apache-2.0)과 런타임(ONNX Runtime MIT, tokenizers Apache-2.0, NumPy BSD-3-Clause, PyYAML MIT)은 기본 설치 파일에 들어 있지 않고, 설치를 눌렀을 때 받는 별도 zip에만 있습니다. pix2tex 가중치(CC BY-NC-SA)는 쓰지 않습니다.
 
 ## 크레딧
 
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) — 화면 표시와 캡처 (LGPL-3.0)
-- [pynput](https://github.com/moses-palmer/pynput) — 전역 단축키 (LGPL-3.0)
 - [PyWinRT](https://github.com/pywinrt/pywinrt) — Windows OCR (MIT)
 - [PP-FormulaNet_plus-S](https://huggingface.co/PaddlePaddle/PP-FormulaNet_plus-S) — 선택 수식 모델 (Apache-2.0, 기본 설치에 없음)
 - [PyInstaller](https://pyinstaller.org/), [Inno Setup](https://jrsoftware.org/isinfo.php) — 설치 파일 빌드

@@ -5,6 +5,7 @@
 ;                     자동 실행 바로가기, 설치·제거 전 실행 중인 앱 자동 종료(--quit → 실패 시 taskkill),
 ;                     관리자 권한 인스턴스 감지, 무인 업데이트 후 재실행, 제거 시 설정 삭제 선택
 ;   v0.7.0 2026-10-26 Grok 4.7 — 게시자 이름을 ChamomileGrey 로 (build.py PUBLISHER 와 같음). AppId 는 그대로
+;   v0.10.5 2026-12-30 Claude Code — 업그레이드 때 더는 쓰지 않는 six 의 라이선스 파일을 지움
 ;
 ; 빌드는 installer\build.py 가 함 (AppVersion 을 /DAppVersion=x.y.z 로 넘김).
 ; 직접 컴파일: ISCC.exe /DAppVersion=0.6.0 PinCapture.iss   (먼저 build.py --no-setup 으로 build\dist 생성)
@@ -62,6 +63,8 @@ Name: "autostart"; Description: "Windows 시작 시 자동 실행 (트레이에�
 [InstallDelete]
 ; 업그레이드 때 이전 버전의 런타임 폴더를 비우고 새로 설치 (이전 설치가 있을 때만)
 Type: filesandordirs; Name: "{app}\_internal"; Check: IsUpgrade
+; 0.10.4 까지 pynput 과 함께 들어 있던 six 의 라이선스 파일
+Type: files; Name: "{app}\licenses\six-MIT.txt"; Check: IsUpgrade
 
 [Files]
 Source: "build\dist\PinCapture\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PinCapture PyInstaller spec (onedir), app version 0.10.0.
+# PinCapture PyInstaller spec (onedir), app version 0.10.5.
 # The version number itself is APP_VERSION in pincapture.py; build.py reads it.
 # Called by installer/build.py.
 # Manual build: py -3.13 -m PyInstaller --noconfirm --distpath build/dist --workpath build/work PinCapture.spec
@@ -46,9 +46,7 @@ a = Analysis(
     excludes=["tkinter", "unittest", "pydoc", "pdb", "doctest", "lib2to3", "xmlrpc",
               "onnxruntime", "tokenizers", "yaml", "numpy", "cv2",
               "torch", "torchvision", "pix2tex", "ftfy", "PIL"],
-    # LGPL: ship pynput as plain .py files under _internal/pynput so a user can replace it.
-    # (PySide6/Qt are already separate DLL/pyd files under _internal/PySide6.)
-    module_collection_mode={"pynput": "py"},
+    # LGPL: PySide6/Qt stay separate DLL/pyd files under _internal/PySide6, so a user can replace them.
 )
 
 # Qt pieces this app never uses. Fewer components = smaller install and fewer third-party notices.

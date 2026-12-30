@@ -25,19 +25,7 @@ This program uses the following open-source software. Full license texts are in 
    Portions of this software are copyright (C) The FreeType Project (www.freetype.org).
    All rights reserved.
 
-2. pynput 1.8.2
-   License : GNU Lesser General Public License v3 (LGPL-3.0)  — licenses\LGPL-3.0.txt, licenses\GPL-3.0.txt
-   Copyright (C) 2015-2024 Moses Palmér
-   Source  : https://github.com/moses-palmer/pynput  (https://pypi.org/project/pynput/1.8.2/)
-
-   Used unmodified. Installed as plain Python source files in the "_internal\pynput" folder,
-   which you may replace with a modified version.
-
-3. six 1.17.0
-   License : MIT  — licenses\six-MIT.txt
-   Copyright (c) 2010-2024 Benjamin Peterson
-
-4. Python 3.13 runtime
+2. Python 3.13 runtime
    License : Python Software Foundation License Version 2  — licenses\Python-PSF.txt
    Copyright (c) 2001 Python Software Foundation. All rights reserved.
 
@@ -51,18 +39,18 @@ This program uses the following open-source software. Full license texts are in 
      Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen
    · bzip2, zlib and liblzma — see licenses\Python-PSF.txt and the respective projects
 
-5. Microsoft Visual C++ runtime
+3. Microsoft Visual C++ runtime
    vcruntime140.dll, msvcp140*.dll, ucrtbase.dll and api-ms-win-*.dll are Microsoft redistributable
    files, distributed under the Microsoft Visual Studio redistribution terms.
 
-6. PyInstaller bootloader
+4. PyInstaller bootloader
    License : GNU GPL v2 with a special exception that permits distribution of
              programs built with PyInstaller under any license.
    Source  : https://github.com/pyinstaller/pyinstaller
 
 
 
-7. PyWinRT 3.2.1  (Windows OCR)
+5. PyWinRT 3.2.1  (Windows OCR)
    Packages: winrt-runtime, winrt-Windows.Foundation, winrt-Windows.Foundation.Collections,
              winrt-Windows.Globalization, winrt-Windows.Graphics.Imaging,
              winrt-Windows.Media.Ocr, winrt-Windows.Storage.Streams  (all 3.2.1)
@@ -81,7 +69,7 @@ This program uses the following open-source software. Full license texts are in 
    Source  : https://github.com/python/typing_extensions
 
 
-8. Optional formula-to-LaTeX pack  (NOT included in the installer)
+6. Optional formula-to-LaTeX pack  (NOT included in the installer)
    수식 mode can turn a captured formula into LaTeX. The base installer does not ship
    the model or the runtime. Text and table copy work without them.
    The app downloads PinCapture-Math-<version>.zip only after the user clicks 설치,
