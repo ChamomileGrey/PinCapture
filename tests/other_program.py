@@ -6,6 +6,7 @@ line on stdin and answers each with one JSON line:
   register MODS KEY   take a combo with RegisterHotKey                -> the error code, 0 when it is ours
   press KEY...        hold the keys in order, the last one long enough to repeat, then let go
                       -> what this program got: {"hotkeys": count, "keys": [...], "menu": opened by Alt alone}
+  tap COUNT KEY...    the same, but press and let go of the last key COUNT times, as fast as Windows takes it
 Created: 2026-12-30 by Claude Code
 """
 import ctypes
@@ -42,9 +43,9 @@ def pump(ms):
         time.sleep(0.005)
 
 
-def key(vk, up=False):
+def key(vk, up=False, wait=30):
     user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), 2 if up else 0, 0)
-    pump(30)
+    pump(wait)
 
 
 def front():
@@ -57,12 +58,15 @@ def front():
     return user32.GetForegroundWindow() == window
 
 
-def press(*vks):
+def press(*vks, taps=0):
     for got in (hotkeys, keys, menus):
         got.clear()
     try:
-        for vk in vks[:-1] + vks[-1:] * 4:
+        for vk in vks[:-1] if taps else vks[:-1] + vks[-1:] * 4:
             key(vk)
+        for _tap in range(taps):
+            key(vks[-1], wait=0)
+            key(vks[-1], up=True, wait=0)
     finally:
         for vk in reversed(vks):
             key(vk, up=True)
@@ -75,7 +79,8 @@ pc._hotkey_api.RegisterClassW(ctypes.byref(window_class))
 window = pc._hotkey_api.CreateWindowExW(                             # WS_EX_TOPMOST, WS_POPUP | WS_VISIBLE
     0x8, "PinCaptureTestOtherProgram", None, 0x90000000, 100, 100, 300, 200, None, None, None, None)
 holder = pc._HotkeyWindow(hotkeys.append)
-commands = {"front": front, "press": press, "register": lambda mods, vk: holder.register(mods * 256 + vk, mods, vk)}
+commands = {"front": front, "press": press, "tap": lambda taps, *vks: press(*vks, taps=taps),
+            "register": lambda mods, vk: holder.register(mods * 256 + vk, mods, vk)}
 
 lines = queue.Queue()
 

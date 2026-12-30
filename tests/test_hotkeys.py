@@ -1,7 +1,7 @@
 """Global hotkeys (v0.10.5): reading combos, registering them, and saying which one fails and why.
 
 Most tests use a fake window and run everywhere. The Windows ones call the real RegisterHotKey, with
-combos nobody uses (Ctrl+Alt+Shift+F22..F24). The last three press real keys, so they run only on the
+combos nobody uses (Ctrl+Alt+Shift+F22..F24). The last four press real keys, so they run only on the
 Windows build machine (CI) and never on a developer's desktop.
 Created: 2026-12-30 by Claude Code
 """
@@ -552,6 +552,30 @@ def test_pincapture_comes_first_when_another_program_has_the_combo(pc, toolbar, 
     toolbar.hotkeys.stop()                                           # what quitting does
     assert other_program("press", VK_CONTROL, VK_ALT, VK_A)["hotkeys"] > 0
     assert captured == []
+
+
+@real_keys
+def test_no_key_slips_through_while_the_hook_is_renewed(pc, toolbar, other_program, monkeypatch):
+    """The hook is renewed every 30 seconds. A key that comes at that very moment is still PinCapture's."""
+    captured = []
+    monkeypatch.setattr(toolbar, "capture", captured.append)
+    monkeypatch.setattr(pc._HotkeyHook, "REFRESH_MS", 10)            # as often as Windows allows
+    toolbar.cfg["hotkeys"] = {"region": "<ctrl>+<alt>+a"}
+    assert other_program("front")
+    assert other_program("register", CTRL | ALT, VK_A) == 0
+
+    def tap():
+        captured.clear()
+        toolbar._restart_hotkeys()
+        assert toolbar.hotkeys.shared == ["region"]
+        got = other_program("tap", 1000, VK_CONTROL, VK_ALT, VK_A)
+        spin(100)
+        return len(captured), got["hotkeys"], got["keys"].count(VK_A)
+
+    assert tap() == (1000, 0, 0)
+    monkeypatch.setattr(pc._hotkey_api, "PeekMessageW", lambda *_args: 0)   # drop the old hook with a key waiting
+    if tap() == (1000, 0, 0):
+        warnings.warn("no key slipped through without the fix either, so this test proves nothing")
 
 
 @real_keys

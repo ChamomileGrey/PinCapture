@@ -4834,6 +4834,8 @@ if IS_WINDOWS:
             while _hotkey_api.GetMessageW(msg, None, 0, 0) > 0:
                 fresh = _hotkey_api.SetWindowsHookExW(self.WH_KEYBOARD_LL, proc, None, 0)
                 if fresh:
+                    # 옛 훅의 답을 기다리는 키가 있으면 여기서 답한다. 그냥 없애면 그 키가 다른 프로그램으로 간다
+                    _hotkey_api.PeekMessageW(msg, None, 0, 0, 0)
                     _hotkey_api.UnhookWindowsHookEx(hook)
                     hook = fresh
             _hotkey_api.UnhookWindowsHookEx(hook)
