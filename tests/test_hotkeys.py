@@ -35,6 +35,7 @@ on_windows = pytest.mark.skipif(sys.platform != "win32", reason="needs the real 
     ("<ctrl>+<space>", CTRL, 0x20, "<ctrl>+<space>"),
     ("<ctrl>+PageDown", CTRL, 0x22, "<ctrl>+<page_down>"),
     ("<ctrl>+<44>", CTRL, 44, "<ctrl>+<44>"),                        # pynput's notation for a key code
+    ("<ctrl>+<8>", CTRL, 8, "<ctrl>+<8>"),                           # Backspace by its code, not the digit 8
     ("<print_screen>", 0, 0x2C, "<print_screen>"),
     ("PrtSc", 0, 0x2C, "<print_screen>"),
     ("<f24>", 0, 0x87, "<f24>"),

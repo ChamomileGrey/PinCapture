@@ -1670,6 +1670,7 @@ _HOTKEY_VKS = {                                                                 
     "num_lock": 0x90, "scroll_lock": 0x91,
     "media_volume_mute": 0xAD, "media_volume_down": 0xAE, "media_volume_up": 0xAF,
     "media_next": 0xB0, "media_previous": 0xB1, "media_stop": 0xB2, "media_play_pause": 0xB3,
+    **{f"<{n}>": n for n in range(1, 255)},      # 번호로 적은 키. <8> 은 글자 8 이 아니라 Backspace
 }
 _HOTKEY_NAMES = {name.replace("_", ""): name for name in (*_HOTKEY_MODS, *_HOTKEY_VKS)}
 _HOTKEY_NAMES.update({                                                           # 흔히 쓰는 다른 이름
@@ -1694,8 +1695,9 @@ def _hotkey_parts(combo) -> "list[str]":
 
 
 def _hotkey_key_name(part: str) -> str:
-    """꺾쇠·대소문자·밑줄을 정리한 키 이름. 모르는 이름은 소문자로만 바꿔 돌려준다."""
-    if len(part) > 2 and part[0] == "<" and part[-1] == ">":
+    """꺾쇠·대소문자·밑줄을 정리한 키 이름. 모르는 이름은 소문자로만 바꿔 돌려준다.
+    번호로 적은 키(<8>)는 꺾쇠까지가 이름이다. 떼면 글자 8 과 섞인다."""
+    if len(part) > 2 and part[0] == "<" and part[-1] == ">" and part not in _HOTKEY_VKS:
         part = part[1:-1]
     low = part.lower()
     return _HOTKEY_NAMES.get(low.replace("_", "").replace("-", ""), low)
@@ -1728,10 +1730,8 @@ def _read_hotkey(combo) -> "tuple[int, int, str]":
             key = name
             extra, vk = (0, ord(name.upper())) if name.isascii() and name.isalnum() else _symbol_vk(name)
         else:
-            key = f"<{name}>"
+            key = name if name[0] == "<" else f"<{name}>"
             vk = _HOTKEY_VKS.get(name, 0)
-            if not vk and part == key and name.isdecimal() and 0 < int(name) < 255:
-                vk = int(name)                              # <65> 처럼 번호로 적은 키
         if not vk:
             raise ValueError(f"'{part}' 키를 찾지 못했어요")
     if not vk:
