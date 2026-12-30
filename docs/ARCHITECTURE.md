@@ -83,7 +83,7 @@ flowchart LR
 | `CONFIG_DIR`, `CONFIG_PATH` | `~/.pincapture/`, `~/.pincapture/config.json` |
 | `_default_save_dir()` | `QStandardPaths` 사진 폴더 + `PinCapture` (없으면 홈) |
 | `DEFAULTS` | 모든 설정 키와 기본값 (아래 표) |
-| `load_config()` | `DEFAULTS` 깊은 복사 위에 파일 값을 덮어씀. `hotkeys` 는 키별로 병합. 모르는 키도 보존. 읽기 실패 시 기본값. `save_dir` 가 비면 `_default_save_dir()` |
+| `load_config()` | `DEFAULTS` 깊은 복사 위에 파일 값을 덮어씀. `hotkeys` 는 키별로 병합. 모르는 키도 보존. 읽기 실패 시 기본값. `save_dir` 가 비면 `_default_save_dir()`. `filename_prefix` 는 `clean_prefix` 로 Windows 파일 이름에 못 쓰는 글자를 `_` 로 바꾼다 (설정 창도 치는 대로 바꾼다) |
 | `save_config(cfg)` | UTF-8, `ensure_ascii=False`, 들여쓰기 2. 실패는 로그만 |
 
 `DEFAULTS` 키:
@@ -180,8 +180,10 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 
 ## 7. 보관함: `HistoryEntry` / `PreviewPane`
 
+`write_image(img, path, quality)` — 사용자가 저장하는 그림은 모두 이것으로 쓴다(최근 핀의 임시 PNG 는 `RecentPinStore` 가 따로 쓴다). 저장했으면 빈 문자열, 못 했으면 사람에게 보여 줄 이유(대부분 Windows 의 오류 문장)를 돌려주고, 쓰다 만 파일은 지운다. `QImage.save(경로)` 는 마지막 부분을 쓰지 못해도 `True` 를 돌려줘서, 디스크가 꽉 차면 빈 파일을 두고 성공이라고 한다.
+
 `HistoryEntry(image=None, path=None, ts=None)` — 캡처 1건.
-- 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 새 캡처는 저장했어도 `image` 를 함께 가짐, 저장 폴더에서 읽어 온 항목은 `path` 만.
+- 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 방금 찍은 캡처는 저장했어도 `image` 를 함께 가지고, 다음 캡처 때 `_release_saved_images()` 가 놓아준다(화면의 핀과 같이 쓰는 원본과 파일이 없어진 것은 빼고). 저장 폴더에서 읽어 온 항목은 `path` 만.
 - `full_image()`: 메모리 이미지 또는 파일을 매번 읽음.
 - `thumbnail()`: 폭 `THUMB_W`(168) 썸네일을 한 번만 만들어 캐시. 파일은 `QImageReader.setScaledSize` 로 작게 읽음.
 - `label()`: 오늘이면 `HH:MM:SS`, 아니면 `MM/DD HH:MM` + 크기.
@@ -198,7 +200,7 @@ Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 등
 - `_HotkeyWindow`: 메시지만 받는 보이지 않는 창(message-only). 등록은 창을 만든 스레드에서만 되므로 메인 스레드에서 만들고, Qt 이벤트 루프가 꺼낸 `WM_HOTKEY` 가 `_hotkey_wndproc` 로 온다. 메인 창의 HWND 를 쓰지 않아서 창을 숨겨도, offscreen 시험에서도 온다. `take_over(조합 표)` 가 훅을 켜고 `close()` 가 걷는다.
 - `_HotkeyHook`: 1409 가 난 조합이 있을 때만 도는 `WH_KEYBOARD_LL` 훅. 등록된 단축키보다 먼저 불리므로, 그 조합이면 `1` 을 돌려주어 아무에게도 넘기지 않고 `_HotkeyWindow` 에 `WM_HOTKEY` 를 부친다. 그 뒤는 등록한 단축키와 같은 길이다.
   - 훅이 답할 때까지 PC 전체의 키 입력이 기다린다. 그래서 전용 스레드에서 돌고, 콜백에서는 판정과 부치기만 한다. 여기에 다른 일을 더하지 않는다.
-  - 늦게 답하면 Windows 가 알리지 않고 훅을 없앤다. 그래서 30초마다(`REFRESH_MS`) 새로 건다.
+  - 늦게 답하면 Windows 가 알리지 않고 훅을 없앤다. 그래서 30초마다(`REFRESH_MS`) 새로 건다. 새 훅을 걸고, 옛 훅의 답을 기다리는 키에 답한 뒤(`PeekMessageW`) 옛 훅을 없앤다. 바로 없애면 그 순간의 키가 먼저 등록한 프로그램으로 간다.
   - 가로챈 뒤에는 뜻 없는 키(`0xFF`)를 하나 보낸다. 안 그러면 앞의 앱에는 Alt 나 Win 만 눌렀다 뗀 것으로 보여 메뉴가 열린다.
   - 안 되는 곳: 관리자 권한 창이 앞에 있을 때(훅이 불리지 않아 먼저 등록한 쪽이 받음), `Win+L`·`Ctrl+Alt+Delete`(`_HOTKEY_SYSTEM_ONLY`), 잠금 화면, 자기 훅으로 키를 먼저 가져가는 프로그램.
 - `_HotkeyFilter`: 가로챌지 정하는 부분만 떼어 낸 것이라 어디서나 시험할 수 있다. 수식키는 기억하지 않고 누를 때마다 `GetAsyncKeyState` 로 묻는다. 기억하는 것은 가로챈 키가 아직 눌려 있는지뿐이고, 그것도 `REPEAT_MS` 가 지나면 버린다.
@@ -317,7 +319,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `window` | `_run_window()` | 최소 150 ms | `capture_active_window(_own_hwnds(), _last_ext_hwnd)` | 결과가 순검정 **이고** 모든 모니터도 순검정 (정말 검은 창은 그대로 캡처) | 없음 → 모니터 가운데 | `autosave` |
 | `full` | `_run_full()` | 30/220 ms | `grab_screen_raw(screen_under_cursor())` | 이 모니터가 순검정일 때만 전체 확인 | 모니터 좌상단 | `autosave` |
 
-`_hide_for_capture()`: `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다. 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
+`_hide_for_capture()`: 떠 있는 안내(`PinToast`, 핀의 것도)를 닫고, `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다(창을 숨겼으면 220 ms, 안내만 닫았으면 60 ms, 아니면 30 ms). 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
 
 `_finish(img, gpos, pin)`:
 1. `_session = None`, `_capturing = False`.
@@ -325,13 +327,13 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 3. 핀 여부 `pin or pin_after_capture`, 저장 여부(위 표) → `_save_image` → `clipboard` 면 복사 → 핀이면 `_make_pin(img, gpos)`.
 4. `HistoryEntry(image=img, path=path)` 를 `history` 맨 앞에 넣고 `add_entry` → `_trim_history()` (최대 150).
 5. 일반 캡처이고 `show_viewer_after_capture` 면 `_bring_to_front()`, 아니면 이전 표시 상태 복구.
-6. `_notify(path)` (트레이 알림). `PINCAP_TEST_AUTOEXIT` 면 `SAVED:<경로>` 출력 후 종료.
+6. 저장에 실패했으면 `_show_notice` 로 이유와 "보관함에는 있지만 핀캡처를 끄면 사라져요"를 알린다 (`notify` 와 상관없이). 아니면 `_notify(path)` (트레이 알림). `PINCAP_TEST_AUTOEXIT` 면 `SAVED:<경로>` 출력 후 종료.
 
 `_try_capture(step, ...)` / `_abort_capture()`: 화면을 찍거나 결과를 처리하다 예외가 나면 로그에 남기고, 상태(`_session`, `_capturing`)를 풀고, 남은 오버레이를 닫고, 숨긴 창을 되돌린 뒤 토스트로 알린다. 오버레이에서 결과가 나올 때(`finished`)도 `_try_capture` 를 거친다. 스포이트·자(`_run_inspect`)도 실패하면 `_abort_capture()` 를 쓴다.
 
 `_capture_blocked()`: 로그 기록, 트레이 경고 알림, 비모달·항상-위 `QMessageBox` (`_blocked_box`, 한 번 만들어 재사용)로 원인과 해결 순서(문서 뷰어 닫기 → 그 사이트 브라우저 창 닫기 → 재부팅·제거) 안내. "다시 시작" 버튼은 일부러 없음 — 주입기가 도는 동안 핀캡처를 다시 켜도 수 초 안에 다시 주입된다 (2026-10-26 실사례).
 
-그 밖: `_own_hwnds()` (자기 창 HWND 집합), `_save_image(img)` (폴더 생성, 같은 이름이면 `_1`, `_2`…, JPG 는 RGB32 로 변환), `_make_pin(img, gpos)` (`gpos` 가 없으면 모니터 가운데), `_notify(path)`.
+그 밖: `_own_hwnds()` (자기 창 HWND 집합), `_save_image(img)` (폴더 생성, 같은 이름이면 `_1`, `_2`…, JPG 는 RGB32 로 변환. `(경로, 못 저장한 이유)` 가운데 하나만 채워 돌려줌), `_make_pin(img, gpos)` (`gpos` 가 없으면 모니터 가운데), `_notify(path)`.
 
 ### 12.6 보관함과 다중 선택
 
@@ -345,7 +347,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_select_only(row)` | 그 행만 선택하고 현재 항목으로 (다중 선택 모드에서 `setCurrentRow` 가 기존 선택을 안 지우는 문제 대응) |
 | `_current_entry()` / `_selected_rows()` / `_selected_entries()` | 현재 항목 / 선택 행(없으면 현재 행) / 선택 항목 |
 | `_on_row_changed(row)` / `_refresh_info()` | 미리보기 갱신 / 아래 정보 줄·제거 버튼 개수 |
-| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `~/.pincapture/clipboard/` 에 임시 PNG (매번 비우고 다시 씀) |
+| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `~/.pincapture/clipboard/` 에 임시 PNG (매번 비우고 다시 씀). 복사하지 못한 것이 있으면 몇 개인지 알린다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |
 | `_pin_selected()` | 모두 핀, 32px 씩 계단식 배치 |
 | `_open_folder()` | 저장 폴더 열기 (없으면 생성) |
@@ -555,7 +557,8 @@ sequenceDiagram
 
 ## 22. 알아 두면 좋은 동작
 
-- 새 캡처는 파일로 저장했어도 원본 `QImage` 를 메모리에 계속 쥔다 (`_finish` 의 `HistoryEntry(image=img, …)`). 큰 모니터에서 캡처를 많이 하면 최대 150장까지 메모리에 남는다.
+- 저장하지 않은 캡처(자동 저장을 끈 경우, 기본 설정의 핀 캡처, 저장에 실패한 것)는 원본 `QImage` 를 메모리에 계속 쥔다. 다른 곳에 없기 때문이다. 큰 모니터에서 그런 캡처를 많이 하면 최대 150장까지 메모리에 남는다 (4K 한 장이 33MB).
+- JPG 로 저장하면 예전 캡처를 보관함에서 복사하거나 핀으로 띄울 때 파일의 화질 그대로다. 방금 찍은 것만 원본이다.
 - 창 캡처의 폴백(`PrintWindow` 실패 시)은 `screen_under_cursor()` 모니터에서 잘라낸다. 대상 창이 다른 모니터에 있으면 잘못 잘릴 수 있음.
 - 창 캡처에서 대상 창을 못 찾으면 `_finish(None, …)` 로 조용히 취소된다 (안내 없음).
 - 창 캡처는 "활성 창" 기준. 핀캡처 버튼으로 찍으면 `_track_foreground` 가 기억한 직전 외부 창이 대상.

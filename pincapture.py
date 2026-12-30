@@ -281,12 +281,12 @@ except ImportError as _e:
     _handle_missing_deps(_e)
     raise
 from PySide6.QtCore import (
-    Qt, QEvent, QEventLoop, QItemSelectionModel, QMimeData, QObject, QPoint, QPointF, QRect, QRectF,
-    QSize, QStandardPaths, QThread, QTimer, QUrl, Signal,
+    Qt, QEvent, QEventLoop, QFile, QIODevice, QItemSelectionModel, QMimeData, QObject, QPoint, QPointF,
+    QRect, QRectF, QSize, QStandardPaths, QThread, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon,
-    QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QWindow,
+    QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage,
+    QImageReader, QImageWriter, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QWindow,
 )
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
@@ -294,7 +294,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView,
     QGridLayout, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox,
-    QSplitter, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget, QProgressDialog,
+    QSplitter, QSystemTrayIcon, QToolButton, QToolTip, QVBoxLayout, QWidget, QProgressDialog,
 )
 
 def _singleton_name() -> str:
@@ -381,6 +381,14 @@ def _clamp_recent_limit(value, default: int = 10) -> int:
     return max(1, min(50, n))
 
 
+def clean_prefix(text) -> str:
+    """파일 이름 앞부분에서 Windows 파일 이름에 못 쓰는 글자를 _ 로 바꾼다.
+
+    그대로 두면 저장이 안 된다. ':' 은 더 나쁘다. 저장했다고 나오지만 탐색기에 안 보이는 곳에 들어간다.
+    """
+    return "".join("_" if c in '\\/:*?"<>|' or c < " " else c for c in str(text))
+
+
 def load_config() -> dict:
     cfg = json.loads(json.dumps(DEFAULTS))  # deep copy
     try:
@@ -395,6 +403,7 @@ def load_config() -> dict:
         print(f"[config] 읽기 실패, 기본값 사용: {e}")
     if not cfg["save_dir"]:
         cfg["save_dir"] = _default_save_dir()
+    cfg["filename_prefix"] = clean_prefix(cfg["filename_prefix"])
     cfg["recent_pin_limit"] = _clamp_recent_limit(cfg.get("recent_pin_limit", DEFAULTS["recent_pin_limit"]))
     return cfg
 
@@ -4372,8 +4381,11 @@ class PinWindow(QWidget):
                 self, "저장", str(Path.home() / f"핀캡처_{ts}.png"),
                 "PNG (*.png);;JPEG (*.jpg)")
             if path:
-                self.image_for_export().save(path)
-                self.show_toast("저장했어요.")
+                failed = write_image(self.image_for_export(), path)
+                if failed:
+                    self.show_toast(f"저장하지 못했어요.\n{failed}", 6000)
+                else:
+                    self.show_toast("저장했어요.")
         elif chosen == acts["orig"]:
             self._scale = 1.0
             self._apply_size()
@@ -4569,6 +4581,26 @@ class PinWindow(QWidget):
 # ---------------------------------------------------------------------------
 # 보관함 (캡처 기록): 메인에 최신/선택 캡처, 우측에 이전 캡처 썸네일 리스트
 # ---------------------------------------------------------------------------
+def write_image(img: QImage, path, quality: int = -1) -> str:
+    """그림을 파일로 저장한다. 저장했으면 빈 문자열, 못 했으면 사람에게 보여 줄 이유를 돌려준다.
+
+    QImage.save(경로) 는 디스크가 꽉 차서 빈 파일만 남아도 성공이라고 할 때가 있다. 쓰다 만 파일은 지운다.
+    """
+    kind = Path(path).suffix[1:].lower()
+    if kind.encode() not in QImageWriter.supportedImageFormats():
+        return "파일 이름이 .png나 .jpg로 끝나야 해요."
+    file = QFile(str(path))
+    if not file.open(QIODevice.OpenModeFlag.WriteOnly):
+        return file.errorString()
+    saved = img.save(file, kind, quality)
+    if file.flush() and saved:                  # 다 쓰지 못한 것은 flush 에서야 드러난다
+        return ""
+    reason = file.errorString()
+    file.close()
+    QFile.remove(str(path))
+    return reason
+
+
 class HistoryEntry:
     """캡처 1건: 메모리 이미지 또는 저장된 파일 경로."""
     THUMB_W = 168
@@ -4624,14 +4656,19 @@ class HistoryEntry:
 
 class PreviewPane(QWidget):
     """보관함 메인 미리보기 (비율 유지, 100% 이상 확대 안 함)."""
+    NO_CAPTURES = "아직 캡처가 없어요\n위쪽 버튼이나 단축키로 화면을 찍어 보세요"
+    FILE_GONE = "이 캡처를 열 수 없어요\n파일을 옮겼거나 지웠는지 확인해 주세요"
 
     def __init__(self):
         super().__init__()
         self._pm = None
+        self._no_image = self.NO_CAPTURES
         self.setMinimumSize(320, 240)
 
-    def set_image(self, img: "QImage | None"):
+    def set_image(self, img: "QImage | None", no_image: str = NO_CAPTURES):
+        """no_image: 그림이 없을 때 대신 보여 줄 글."""
         self._pm = QPixmap.fromImage(img) if (img is not None and not img.isNull()) else None
+        self._no_image = no_image
         self.update()
 
     def paintEvent(self, e):
@@ -4639,8 +4676,7 @@ class PreviewPane(QWidget):
         p.fillRect(self.rect(), QColor("#2B303A"))
         if self._pm is None:
             p.setPen(QColor("#8A93A3"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                       "아직 캡처가 없어요\n위쪽 버튼이나 단축키로 화면을 찍어 보세요")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._no_image)
             p.end()
             return
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -4798,6 +4834,8 @@ if IS_WINDOWS:
             while _hotkey_api.GetMessageW(msg, None, 0, 0) > 0:
                 fresh = _hotkey_api.SetWindowsHookExW(self.WH_KEYBOARD_LL, proc, None, 0)
                 if fresh:
+                    # 옛 훅의 답을 기다리는 키가 있으면 여기서 답한다. 그냥 없애면 그 키가 다른 프로그램으로 간다
+                    _hotkey_api.PeekMessageW(msg, None, 0, 0, 0)
                     _hotkey_api.UnhookWindowsHookEx(hook)
                     hook = fresh
             _hotkey_api.UnhookWindowsHookEx(hook)
@@ -5399,6 +5437,7 @@ class SettingsDialog(QDialog):
         f1.addRow("저장 폴더", h)
         self.ed_prefix = QLineEdit(cfg["filename_prefix"])
         self.ed_prefix.setToolTip("파일 이름 앞부분이에요. 뒤에는 날짜와 시각이 붙어요.")
+        self.ed_prefix.textEdited.connect(self._fix_prefix)
         f1.addRow("파일 이름", self.ed_prefix)
         self.cb_format = QComboBox()
         self.cb_format.addItems(["png", "jpg"])
@@ -5555,6 +5594,18 @@ class SettingsDialog(QDialog):
         d = QFileDialog.getExistingDirectory(self, "저장할 폴더를 골라 주세요", self.ed_dir.text())
         if d:
             self.ed_dir.setText(d)
+
+    def _fix_prefix(self, text: str):
+        """파일 이름에 못 쓰는 글자를 치거나 붙여 넣으면 바로 바꾸고 알려 준다."""
+        fixed = clean_prefix(text)
+        if fixed == text:
+            return
+        ed = self.ed_prefix
+        cursor = ed.cursorPosition()
+        ed.setText(fixed)
+        ed.setCursorPosition(cursor)
+        QToolTip.showText(ed.mapToGlobal(QPoint(0, ed.height())),
+                          '파일 이름에 쓸 수 없는 글자라서 _로 바꿨어요.\n\\ / : * ? " < > |', ed)
 
     def _reset_hotkeys(self):
         for mode, ed in self.ed_hk.items():
@@ -6517,13 +6568,16 @@ class MainToolbar(QWidget):
         return n
 
     def _hide_for_capture(self) -> int:
-        """이 창이 캡처에 찍히지 않게 숨기고, 화면을 찍기 전에 기다릴 시간(ms)을 돌려준다.
+        """떠 있는 안내와 이 창이 캡처에 찍히지 않게 숨기고, 화면을 찍기 전에 기다릴 시간(ms)을 돌려준다.
 
-        설정처럼 이 창을 막는 창이 열려 있으면 숨기지 않는다. 다시 보일 때 그 창 앞으로 나와 가린다.
+        설정처럼 이 창을 막는 창이 열려 있으면 이 창은 숨기지 않는다. 다시 보일 때 그 창 앞으로 나와 가린다.
         """
+        toasts = [w for w in QApplication.topLevelWidgets() if isinstance(w, PinToast) and w.isVisible()]
+        for toast in toasts:
+            toast.close()
         self._was_visible = self.isVisible()
         if not (self.cfg.get("hide_during_capture") and self._was_visible) or QApplication.activeModalWidget():
-            return 30
+            return 60 if toasts else 30
         self.hide()
         return 220
 
@@ -6652,14 +6706,15 @@ class MainToolbar(QWidget):
 
         do_pin = pin or self.cfg["pin_after_capture"]
         do_save = self.cfg["pin_autosave"] if pin else self.cfg["autosave"]
-        path = None
+        path = failed = None
         if do_save:
-            path = self._save_image(img)
+            path, failed = self._save_image(img)
         if self.cfg["clipboard"]:
             QApplication.clipboard().setImage(img)
         if do_pin:
             self._make_pin(img, gpos)
 
+        self._release_saved_images()
         # 보관함 기록: 방금 캡처가 맨 위(메인), 이전 캡처들이 우측 리스트
         entry = HistoryEntry(image=img, path=path)
         self.history.insert(0, entry)
@@ -6672,19 +6727,24 @@ class MainToolbar(QWidget):
         elif self._was_visible:
             self.show()
 
-        self._notify(path)
+        if failed:
+            self._show_notice("캡처를 파일로 저장하지 못했어요. 보관함에는 있지만 핀캡처를 끄면 사라져요.\n"
+                              f"{self.cfg['save_dir']}: {failed}", msec=8000)
+        else:
+            self._notify(path)
 
         if os.environ.get("PINCAP_TEST_AUTOEXIT"):
             print(f"SAVED:{path}")
             QTimer.singleShot(300, self.quit_app)
 
-    def _save_image(self, img: QImage) -> "str | None":
+    def _save_image(self, img: QImage) -> "tuple[str | None, str]":
+        """설정한 폴더에 저장한다. (저장한 경로, 못 저장한 이유) 가운데 하나만 채워진다."""
         d = Path(self.cfg["save_dir"])
         try:
             d.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             print(f"[save] 폴더 생성 실패: {e}")
-            return None
+            return None, getattr(e, "strerror", None) or str(e)
         ext = self.cfg["file_format"].lower()
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         base = f"{self.cfg['filename_prefix']}_{ts}"
@@ -6693,16 +6753,14 @@ class MainToolbar(QWidget):
         while path.exists():
             path = d / f"{base}_{n}.{ext}"
             n += 1
-        out = img
         if ext in ("jpg", "jpeg"):
-            out = img.convertToFormat(QImage.Format.Format_RGB32)
-            ok = out.save(str(path), "JPG", int(self.cfg["jpg_quality"]))
+            failed = write_image(img.convertToFormat(QImage.Format.Format_RGB32), path, int(self.cfg["jpg_quality"]))
         else:
-            ok = out.save(str(path), "PNG")
-        if not ok:
-            print(f"[save] 저장 실패: {path}")
-            return None
-        return str(path)
+            failed = write_image(img, path)
+        if failed:
+            print(f"[save] 저장 실패: {path}: {failed}")
+            return None, failed
+        return str(path), ""
 
     def _make_pin(self, img: QImage, gpos, *, scale: float = 1.0, opacity: int = 100,
                   dpr: "float | None" = None):
@@ -6768,6 +6826,16 @@ class MainToolbar(QWidget):
         except Exception as e:
             print(f"[history] 기존 파일 스캔 실패: {e}")
 
+    def _release_saved_images(self):
+        """파일로 저장한 캡처의 원본을 메모리에서 놓아준다(4K 한 장이 33MB). 다시 고르면 파일에서 읽는다.
+
+        화면의 핀과 같이 쓰는 원본은 놓아도 메모리가 줄지 않아서 그대로 둔다. 그 핀을 찾는 데도 쓴다(_pin_matching).
+        """
+        pinned = {pin._img.cacheKey() for pin in self._pins}
+        for e in self.history:
+            if e._image is not None and e._image.cacheKey() not in pinned and e.path and Path(e.path).exists():
+                e._image = None
+
     def _trim_history(self, limit: int = 150):
         while len(self.history) > limit:
             self.history.pop()
@@ -6827,7 +6895,7 @@ class MainToolbar(QWidget):
     def _on_row_changed(self, row: int):
         e = self._current_entry()
         self._cur_img = e.full_image() if e else None
-        self.preview.set_image(self._cur_img)
+        self.preview.set_image(self._cur_img, PreviewPane.FILE_GONE if e else PreviewPane.NO_CAPTURES)
         self._refresh_info()
 
     def _refresh_info(self):
@@ -6870,19 +6938,20 @@ class MainToolbar(QWidget):
                 old.unlink(missing_ok=True)
         except Exception:
             pass
-        urls, first_img = [], None
+        urls, first_img, failed = [], None, 0
         for i, e in enumerate(entries):
             p = Path(e.path) if e.path else None
             if p is None or not p.exists():
                 img = e.full_image()
-                if img is None:
-                    continue
                 p = tmp_dir / f"캡처_{e.ts:%Y%m%d_%H%M%S}_{i}.png"
-                if not img.save(str(p), "PNG"):
+                if img is None or write_image(img, p):
+                    failed += 1
                     continue
             if first_img is None:
                 first_img = e.full_image()
             urls.append(QUrl.fromLocalFile(str(p)))
+        if failed:
+            self._show_notice(f"{len(entries)}개 가운데 {failed}개는 복사하지 못했어요.")
         if not urls:
             return
         md = QMimeData()
@@ -6890,7 +6959,7 @@ class MainToolbar(QWidget):
         if first_img is not None:
             md.setImageData(first_img)
         QApplication.clipboard().setMimeData(md)
-        if self._tray is not None and self.cfg["notify"]:
+        if not failed and self._tray is not None and self.cfg["notify"]:
             self._tray.showMessage("복사 완료", f"{len(urls)}개를 클립보드에 복사했어요.",
                                    QSystemTrayIcon.MessageIcon.Information, 1800)
 
@@ -6907,8 +6976,9 @@ class MainToolbar(QWidget):
             path, _ = QFileDialog.getSaveFileName(
                 self, "다른 이름으로 저장", str(Path.home() / f"캡처_{ts}.png"),
                 "PNG (*.png);;JPEG (*.jpg)")
-            if path:
-                img.save(path)
+            failed = write_image(img, path) if path else ""
+            if failed:
+                QMessageBox.warning(self, "저장", f"저장하지 못했어요.\n{failed}")
             return
         # 여러 개: 폴더를 고르면 각각 저장 (파일이 있는 건 그대로 복사, 메모리 캡처는 PNG 로)
         import shutil
@@ -6931,7 +7001,7 @@ class MainToolbar(QWidget):
                     saved += 1
                 else:
                     img = e.full_image()
-                    if img is not None and img.save(str(out), "PNG"):
+                    if img is not None and not write_image(img, out):
                         saved += 1
                     else:
                         failed += 1

@@ -18,9 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PySide6.QtCore import QEventLoop, QTimer                        # noqa: E402
+from PySide6.QtCore import QEventLoop, QPoint, Qt, QTimer            # noqa: E402
 from PySide6.QtGui import QColor, QPixmap                            # noqa: E402
-from PySide6.QtWidgets import QApplication                           # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget                  # noqa: E402
 
 app = QApplication([])
 app.setQuitOnLastWindowClosed(False)
@@ -133,6 +133,27 @@ def moves(pin):
     return pin.pos() != before
 
 
+def message_on_the_screen():
+    """The one check that looks at the real screen: Windows needs a moment to take a closed window off it."""
+    paper = QWidget(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+    paper.setStyleSheet("background: white")
+    paper.setGeometry(app.primaryScreen().geometry())
+    paper.show()
+    spin(500)
+    tb._show_notice("a message", msec=8000)
+    spin(500)
+    message = tb._notice_toast.geometry()
+    spot = (message.topLeft() + QPoint(6, message.height() // 2)) * paper.devicePixelRatio()
+    held["message: on the screen"] = real_picture(app.primaryScreen()).toImage().pixelColor(spot) != QColor("white")
+    pc.grab_screen_raw = real_picture
+    before = len(tb.history)
+    tb.capture("full")
+    held["message: not in the next capture"] = wait(lambda: len(tb.history) > before) and (
+        tb.history[0].full_image().pixelColor(spot) == QColor("white"))
+    pc.grab_screen_raw = gray
+    paper.close()
+
+
 def with_settings_open():
     settings = QApplication.activeModalWidget()
     settings.move(60, 40)
@@ -180,6 +201,7 @@ def with_folder_dialog_open(tries=150):
 
 
 def all_checks():
+    message_on_the_screen()
     tb.show()
     tb.move(20, 20)
     spin(500)
@@ -197,7 +219,7 @@ sys.excepthook = on_error
 watchdog = threading.Timer(120, give_up, [3])
 watchdog.start()
 pc.save_config = lambda cfg: None
-pc.grab_screen_raw = gray
+real_picture, pc.grab_screen_raw = pc.grab_screen_raw, gray
 cfg = pc.load_config()
 cfg.update(notify=False, clipboard=False, show_viewer_after_capture=False, hotkeys=dict.fromkeys(cfg["hotkeys"], ""))
 tb = pc.MainToolbar(cfg, None)
