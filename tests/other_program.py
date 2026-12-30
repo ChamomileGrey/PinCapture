@@ -4,7 +4,7 @@ It shows a plain window and presses real keys, so nothing else should start it. 
 line on stdin and answers each with one JSON line:
   front               click the window to the front, as a user would   -> true when it is in front
   tray                the same with a window like that of the hidden tray icons (^), a part of the taskbar
-  minimize, hide      put the plain window away
+  minimize, hide      put the plain window away while that of the tray is in front -> true when that one still is
   cloak               the same, the way Windows does it with the windows of another virtual desktop
   register MODS KEY   take a combo with RegisterHotKey                -> the error code, 0 when it is ours
   press KEY...        hold the keys in order, the last one long enough to repeat, then let go
@@ -63,6 +63,13 @@ def front(hwnd, x, y):
     return user32.GetForegroundWindow() == hwnd
 
 
+def put_away(function, *arguments):
+    """SW_MINIMIZE and SW_HIDE would bring another window to the front. On the build machine there is one."""
+    function(window, *arguments)
+    pump(50)
+    return user32.GetForegroundWindow() == tray
+
+
 def press(*vks, taps=0):
     for got in (hotkeys, keys, menus):
         got.clear()
@@ -89,8 +96,9 @@ window = create_window("PinCaptureTestOtherProgram", 0x90000000, 100, 100, 300, 
 tray = create_window("TopLevelWindowForOverflowXamlIsland", 0x80000000, 500, 100, 240, 120)
 holder = pc._HotkeyWindow(hotkeys.append)
 commands = {"front": lambda: front(window, 200, 200), "tray": lambda: front(tray, 600, 150),
-            "minimize": lambda: user32.ShowWindow(window, 6), "hide": lambda: user32.ShowWindow(window, 0),
-            "cloak": lambda: ctypes.windll.dwmapi.DwmSetWindowAttribute(window, 13, ctypes.byref(ctypes.c_int(1)), 4),
+            "minimize": lambda: put_away(user32.ShowWindow, 7),      # SW_SHOWMINNOACTIVE
+            "hide": lambda: put_away(user32.SetWindowPos, None, 0, 0, 0, 0, 0x97),     # SWP_HIDEWINDOW, all else stays
+            "cloak": lambda: put_away(ctypes.windll.dwmapi.DwmSetWindowAttribute, 13, ctypes.byref(ctypes.c_int(1)), 4),
             "press": press, "tap": lambda taps, *vks: press(*vks, taps=taps),
             "register": lambda mods, vk: holder.register(mods * 256 + vk, mods, vk)}
 

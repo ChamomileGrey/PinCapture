@@ -106,6 +106,6 @@ def test_window_capture_from_the_tray(pc, toolbar, other_program, monkeypatch):
         assert other_program("front")
         spin(500)
         assert other_program("tray")                                 # the mouse is on that window, too
-        other_program(gone)
-        assert captured() == []
+        assert other_program(gone)
+        assert captured() == [], gone
         assert "캡처할 창을 찾지 못했어요" in toolbar._notice_toast.label.text()
