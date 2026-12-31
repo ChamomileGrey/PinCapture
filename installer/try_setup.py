@@ -113,12 +113,14 @@ def settings_kept() -> bool:
 
 
 def old_setup() -> Path:
-    path = BUILD / f"PinCapture-Setup-{OLD}.exe"
+    path = HERE / "older" / f"PinCapture-Setup-{OLD}.exe"              # the workflow keeps this folder for later builds
+    path.parent.mkdir(exist_ok=True)
     for pause in (10, 30, 0):
+        if path.exists():
+            break
         try:
             with urllib.request.urlopen(OLD_URL, timeout=60) as answer:
                 path.write_bytes(answer.read())
-            break
         except OSError as error:
             print(f"{OLD_URL}: {error}", flush=True)
             time.sleep(pause)

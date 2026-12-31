@@ -105,6 +105,7 @@ GitHub → Actions → `build` 실행이 끝나면 아래를 확인해요.
    - 첨부 파일을 받아서 직접 확인해요: `Get-FileHash .\PinCapture-Setup-X.Y.Z.exe -Algorithm SHA256`
 3. 가능하면 설치 파일을 VirusTotal로 검사해요. 오탐이 나오면 게시 전에 백신사에 신고해요.
 4. "Publish release"를 눌러요. 이미 게시한 태그나 릴리스는 지우지 말고, 문제가 있으면 다음 패치 버전으로 고쳐요.
+5. 게시한 뒤 `installer/try_setup.py`의 `OLD`와 `OLD_SHA256`을 방금 낸 버전으로 바꿔요. 그다음부터 자동 빌드가 그 버전에서 업데이트해 봐요.
 
 ## 8. 자동 빌드가 실패할 때
 

@@ -69,6 +69,13 @@ jobs:
       - name: Build installer
         run: python installer/build.py
 
+      # The published setup that the next step updates from. Fetched once and kept for later builds, because
+      # every build would raise the number of downloads that the release shows.
+      - uses: actions/cache@v4
+        with:
+          path: installer/older
+          key: older-setup-${{ hashFiles('installer/try_setup.py') }}
+
       # Uses the setup on this machine, which is thrown away afterwards. The script refuses to run anywhere else.
       - name: Install, update and uninstall it
         timeout-minutes: 10
