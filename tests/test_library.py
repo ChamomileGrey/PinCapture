@@ -136,10 +136,12 @@ def test_the_entries_of_the_menu(library, menu, monkeypatch, text, action):
 
 def test_a_capture_taken_while_the_menu_is_open_is_left_alone(library, menu, monkeypatch):
     """It is the selected one then, so the menu would throw away the wrong file."""
-    menu.choose, choose = TRASH, menu.exec
+    trashed, choose = [], menu.exec
+    menu.choose = TRASH
+    monkeypatch.setattr(library, "_trash_selected", lambda: trashed.append(library._selected_rows()))
     monkeypatch.setattr(menu, "exec", lambda self, place: library._finish(_picture("gold"), None, False) or choose(self, place))
     _right_click(library.listw.viewport(), _middle(library, 1))
-    assert len(menu.seen) == 1 and len(library.history) == 5 and len(_files(library)) == 4
+    assert len(menu.seen) == 1 and len(library.history) == 5 and trashed == []
 
 
 # ---------- new names ----------
@@ -311,11 +313,12 @@ def test_a_file_that_cannot_go_to_the_recycle_bin(pc, library, recycled, monkeyp
 
 # ---------- the folder ----------
 def test_the_folder_of_a_capture(pc, library, monkeypatch):
-    shown = []
+    shown, folder = [], library.cfg["save_dir"]
     monkeypatch.setattr(pc, "show_in_folder", shown.append)
+    library.history[1].path = os.path.join(folder, ".", "red.png")   # Explorer knows a file only by its plain path
     _select(library, 0, 1, 3)
     library._show_selected_in_folder()
-    assert shown == [[os.path.abspath(library.history[row].path) for row in (1, 3)]]
+    assert shown == [[os.path.join(folder, "red.png"), os.path.join(folder, "blue.png")]]
 
     def refused(_files):
         raise OSError(5, "access denied")
@@ -439,6 +442,25 @@ def test_dragging_a_capture_that_is_not_saved(pc, library, drags):
     assert len(drags[1]) == 4 and drags[1][0] != file
     pc.clear_copies()
     assert list(pc.DRAGGED_DIR.iterdir()) == []
+
+
+def test_dragging_the_last_capture_after_its_file_was_deleted(pc, library, drags):
+    """Its picture is still in memory."""
+    library._finish(_picture("gold"), None, False)
+    os.unlink(library.history[0].path)
+    _drag(library.listw.viewport(), _middle(library, 0))
+    file = drags[0][0]
+    assert file.parent == pc.DRAGGED_DIR and QImage(str(file)).pixelColor(5, 5) == QColor("gold")
+
+
+def test_copying_captures_when_the_first_cannot_be_read(library):
+    """A program that takes a picture instead of files gets the next one."""
+    Path(library.history[1].path).write_bytes(b"not a picture")
+    _select(library, 1, 2)
+    library._copy_selected()
+    copied = QApplication.clipboard().mimeData()
+    assert [Path(url.toLocalFile()).name for url in copied.urls()] == ["red.png", "green.png"]
+    assert copied.imageData().pixelColor(5, 5) == QColor("green")
 
 
 def test_a_capture_that_cannot_become_a_file(pc, library, drags, monkeypatch, tmp_path):
