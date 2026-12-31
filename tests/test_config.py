@@ -76,7 +76,8 @@ def test_everything_else_in_the_file_is_kept(pc, config, capsys):
 
 
 @pytest.mark.parametrize("content", [
-    b"", b'{"filename_prefix": "mi', b"\0" * 300, b"[]", '{"filename_prefix": "내 것"}'.encode("cp949")])
+    b"", b'{"filename_prefix": "mi', b"\0" * 300, b"[]", b"[" * 100000, '{"filename_prefix": "내 것"}'.encode("cp949")],
+    ids=["empty", "half", "zeros", "a list", "endless", "cp949"])
 def test_a_file_that_cannot_be_read_is_kept(pc, config, content):
     config.write_bytes(content)
     said = pc.keep_broken_config()

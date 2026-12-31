@@ -206,6 +206,8 @@ def test_a_save_folder_that_cannot_be_opened(pc, toolbar, tmp_path, monkeypatch)
     assert "열지 못했어요" in toolbar._notice_toast.label.text()
     works = True
     (tmp_path / "file").write_text("in the way")
-    toolbar.cfg["save_dir"] = str(tmp_path / "file" / "captures")
-    toolbar._open_folder()
-    assert toolbar.cfg["save_dir"] in toolbar._notice_toast.label.text()
+    for folder in (str(tmp_path / "file" / "captures"), "C:\\a\0b", "x" * 40000):
+        toolbar.cfg["save_dir"] = folder
+        toolbar._scan_existing_files()                          # also at the start, where an error would end PinCapture
+        toolbar._open_folder()
+        assert folder in toolbar._notice_toast.label.text()

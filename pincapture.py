@@ -418,7 +418,7 @@ def load_config() -> dict:
     cfg = json.loads(json.dumps(DEFAULTS))  # deep copy
     try:
         data = _read_config()
-    except (OSError, ValueError) as e:
+    except Exception as e:                      # 까닭이 무엇이든 켜지는 게 먼저다
         print(f"[config] 읽기 실패, 기본값 사용: {e}")
         data = {}
     for k, v in data.items():
@@ -447,7 +447,7 @@ def save_config(cfg: dict) -> str:
         if file.open(QIODevice.OpenModeFlag.WriteOnly) and file.write(data) == len(data) and file.commit():
             return ""
         failed = file.errorString()
-    except (OSError, ValueError) as e:          # 폴더를 못 만들었거나, 파일에 적을 수 없는 글자(이모지 반쪽)가 있다
+    except Exception as e:                      # 폴더를 못 만들었거나, 파일에 적을 수 없는 글자(이모지 반쪽)가 있다
         failed = str(e)
     print(f"[config] 저장 실패: {failed}")
     return failed
@@ -458,7 +458,7 @@ def keep_broken_config() -> str:
     try:
         _read_config()
         return ""
-    except (OSError, ValueError):
+    except Exception:
         pass
     said = "설정 파일을 읽을 수 없어서 기본 설정으로 시작했어요. 저장 폴더와 단축키를 확인해 주세요."
     kept = CONFIG_PATH.with_name("config.bad.json")
@@ -481,7 +481,7 @@ def prepare_config() -> dict:
     cfg = load_config()
     try:
         known = "welcome_seen" in _read_config()
-    except (OSError, ValueError):
+    except Exception:
         known = False
     if not known:
         cfg["welcome_seen"] = not fresh
@@ -7016,7 +7016,7 @@ class MainToolbar(QWidget):
                         print(f"[history] 읽을 수 없는 파일은 뺌: {f.name}: {e}")
         except FileNotFoundError:
             pass                                # 아직 저장한 적이 없다
-        except OSError as e:
+        except Exception as e:                  # 못 쓰는 경로는 ValueError 다. 켤 때도 부르니 여기서 막는다
             print(f"[history] 기존 파일 스캔 실패: {e}")
         self.history += [HistoryEntry(path=path, ts=when) for when, path in sorted(found, reverse=True)[:60]]
 
@@ -7229,9 +7229,9 @@ class MainToolbar(QWidget):
         d = Path(self.cfg["save_dir"])
         try:
             d.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except Exception:
             pass                                # 아래에서 열리지 않고 그렇다고 알린다
-        if not (d.is_dir() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))):
+        if not (os.path.isdir(d) and QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))):
             self._show_notice(f"저장 폴더를 열지 못했어요: {d}", msec=6000)
 
     def _remove_selected(self):
