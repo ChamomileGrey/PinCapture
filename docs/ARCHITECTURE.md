@@ -21,9 +21,9 @@
 | 4. 캡처 백엔드 | `grab_screen_raw`, `is_pure_black`, `is_mostly_black`, `screens_capture_blocked`, `crop_from_screen`, `capture_active_window` | 화면/창 픽셀 얻기, 캡처 차단 감지 |
 | 5. 영역 선택 | `SelectionOverlay`, `RegionCaptureSession` | 모니터마다 정지 화면 오버레이 |
 | 6. 핀 창 | `PinWindow`, `recognize_image`, `RecentPinStore` | 항상 위 이미지, OCR, 투명도·클릭 통과, 최근 핀 |
-| 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
+| 7. 보관함 | `HistoryEntry`, `PreviewPane`, `CaptureList` | 캡처 기록 1건, 큰 미리보기, 이전 캡처 목록 |
 | 8. 전역 단축키 | `_HotkeyWindow`, `_HotkeyHook`, `_HotkeyFilter`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기, 겹친 조합 먼저 받기 |
-| 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `write_shortcut`, `force_foreground` | AppUserModelID·재실행 정보, `.lnk` 파일 쓰기, 창 전경 전환 |
+| 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `write_shortcut`, `show_in_folder`, `force_foreground` | AppUserModelID·재실행 정보, `.lnk` 파일 쓰기, 탐색기에서 파일 보여 주기, 창 전경 전환 |
 | 10. 바로가기 | `create_shortcut`, `startup_enabled`, `set_startup` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk`, 자동 실행 켜고 끄기 |
 | 11. 설정 창 | `ScrollDialog`, `SettingsDialog` | 설정 편집 |
 | 12. 메인 창 | `ToolButton`, `MainToolbar` | UI, 트레이, 중복 실행 수신, 캡처 파이프라인, 보관함, 종료 |
@@ -45,7 +45,7 @@ flowchart LR
     RS --> OV["SelectionOverlay x 모니터 수"]
     TB --> PW["PinWindow x N (_pins)"]
     TB --> H["history: HistoryEntry 목록"]
-    TB --> UI["PreviewPane + QListWidget (listw)"]
+    TB --> UI["PreviewPane + CaptureList (listw)"]
     TB --> SD["SettingsDialog (열 때마다 새로)"]
     TB --> CB["캡처 백엔드 함수"]
 ```
@@ -189,10 +189,13 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 `HistoryEntry(image=None, path=None, when=None)` — 캡처 1건. 순서는 `when`(초)으로 정한다. 보여 줄 현지 시각 `ts` 는 서머타임이 끝날 때 한 시간 되돌아가서 순서에 쓰지 않는다.
 - 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 방금 찍은 캡처는 저장했어도 `image` 를 함께 가지고, 다음 캡처 때 `_release_saved_images()` 가 놓아준다(화면의 핀과 같이 쓰는 원본과 파일이 없어진 것은 빼고). 저장 폴더에서 읽어 온 항목은 `path` 만.
 - `full_image()`: 메모리 이미지 또는 파일을 매번 읽음.
-- `thumbnail()`: 폭 `THUMB_W`(168) 썸네일을 한 번만 만들어 캐시. 파일은 `QImageReader.setScaledSize` 로 작게 읽음.
-- `label()`: 오늘이면 `HH:MM:SS`, 아니면 `MM/DD HH:MM` + 크기.
+- `file()`: 저장한 파일. 저장하지 않았거나 지금 그 파일이 없으면 빈 문자열.
+- `thumbnail()`: 폭 `THUMB_W`(168) 썸네일을 한 번만 만들어 캐시(`_thumb`). 파일은 `QImageReader.setScaledSize` 로 작게 읽고, 읽을 수 없으면 빈 `QPixmap`. 아직 안 만들었으면 `_thumb` 가 `None`.
+- `label()`: 오늘이면 `HH:MM:SS`, 아니면 `MM/DD HH:MM` + 크기(파일을 아직 안 읽었으면 없음). 사용자가 붙인 이름이면(`AUTO_NAME` 이 아니면) 그 이름도.
 
-`PreviewPane` — 어두운 배경에 현재 항목을 비율 유지로 표시, 원본보다 크게 늘리지 않음. 캡처가 없으면 지금 쓸 수 있는 캡처 단축키를 보여 준다 (`set_hotkeys`, `_update_tooltips()` 가 부른다).
+`PreviewPane` — 어두운 배경에 현재 항목을 비율 유지로 표시, 원본보다 크게 늘리지 않음. 캡처가 없으면 지금 쓸 수 있는 캡처 단축키를 보여 준다 (`set_hotkeys`, `_update_tooltips()` 가 부른다). 그림을 끌면 `dragged`.
+
+`CaptureList` — `QListWidget` 에 신호 둘을 더한 것. 항목을 끌면 `dragged`, 그려질 때마다 `painted`.
 
 ---
 
@@ -296,8 +299,8 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 
 - 위: 한 줄 헤더(앱 이름, `btn_help`, `btn_about`, `btn_settings`). 그 아래 캡처 줄. 왼쪽부터 `캡처` 제목, `btn_region`, `btn_window`, `btn_full`, 구분선, `btn_pin`, 여백, 구분선, `btn_markup`, `btn_eyedropper`, `btn_ruler`, `btn_ocr`, `btn_reopen`. 아이콘 버튼은 툴팁에 이름과 단축키를 적고, 글자 복사(`btn_ocr`)만 단축키가 없다.
 - 회색 구분선(`_divider`) 아래가 보관함. `보관함` 제목은 동작 버튼과 같은 줄이다 (`b_copy`, `b_save`, `b_pin_sel`, `b_folder`, 오른쪽 `b_remove`). 두 구역 제목은 `SECTION_TITLE_QSS` 를 같이 쓴다.
-- 아래: `QSplitter(preview, listw)`. `listw` 너비는 `THUMB_W + 48` 로 고정(한 열). 미리보기가 남는 폭을 가져간다. `ExtendedSelection`(Ctrl/Shift/드래그 다중 선택).
-- `QShortcut` 3개 (`WidgetWithChildrenShortcut`): `Copy` → `_copy_selected`, `Delete` → `_remove_selected`, `SelectAll` → `listw.selectAll` (리스트 기본 Ctrl+C 텍스트 복사를 덮어씀).
+- 아래: `QSplitter(preview, listw)`. `listw` 너비는 `THUMB_W + 48` 로 고정(한 열). 미리보기가 남는 폭을 가져간다. `ExtendedSelection`(Ctrl/Shift 다중 선택). 항목이나 미리보기를 끌면 `_drag`, 우클릭하면 `build_library_menu`.
+- `QShortcut` 4개 (`WidgetWithChildrenShortcut`): `Copy` → `_copy_selected`, `F2` → `_rename_selected`, `Delete` → `_remove_selected`, `SelectAll` → `listw.selectAll` (리스트 기본 Ctrl+C 텍스트 복사를 덮어씀).
 - 맨 아래 `info` 라벨 (`_refresh_info`). 캡처가 없으면 저장 폴더, 자동 저장이 꺼져 있으면 저장하지 않는다는 말.
 - 스타일시트는 `_build_ui`, `ToolButton`, `IconToolButton`, `_header_btn` 에 직접 있음. 간격은 8px 격자(바깥 여백 16).
 - `_update_tooltips()`: 캡처·아이콘 버튼 툴팁에 이름·설명·현재 단축키를 항상 남긴다. 그리기·글자 복사·최근 핀은 조건이 없을 때 그 아래에 이유를 붙인다. `_sync_pin_tools()`: 다섯 아이콘은 항상 켠다. 끄면 클릭이 슬롯까지 가지 않는다. `_markup_current` 는 `start_pin_markup` 과 같다(버튼·`Ctrl+Alt+M`). 이미 떠 있는 핀을 옮기거나 키우지 않고 그 창에서 그린다. 고른 캡처와 같은 핀(`cacheKey` 또는 `image_signature`, ARGB 전체 픽셀 SHA-256)이 있으면 그 핀이고, 없으면 맨 앞 핀이다. 그때는 테두리를 잠깐 굵게 하고 맨 앞 핀에 그린다고 알려 준다. 맨 앞은 숨기거나 최소화하지 않은 핀 중 가장 최근에 만들거나, 누르거나, 활성화한 핀이다. 다른 핀의 표시는 먼저 끝낸다. 핀을 숨기거나 최소화하거나 없애면 도구 창도 닫는다. 핀이 하나도 없을 때만 고른 캡처로 새 핀을 만든다. 낙서와 자는 Shift 로 0·45·90°에 붙인다. 메인 창이 앞에 있으면 `_present_pin` 으로 핀을 먼저 앞으로 가져온 뒤 표시를 시작하고, 클릭이 끝난 뒤 `_present_pin_soon` 으로 한 번 더 가져온다. `btn_ocr` 왼쪽 클릭은 글자 모드(`clicked` 의 bool 을 모드로 받지 않음). 읽는 중에 다시 누르면 `읽는 중…` 토스트. 우클릭은 `build_ocr_mode_menu` 와 같은 목록이다. 아이콘 전용이고 붙박이 메뉴는 없다. 스포이트·자는 이미 고르는 중이면 토스트만 하고, 예외나 모니터 없음은 안내한 뒤 `_capturing` 을 푼다.
@@ -358,11 +361,18 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_scan_existing_files()` | 저장 폴더 `*.png`/`*.jpg`/`*.jpeg` 최신 60개. 읽을 수 없는 파일은 그것만 뺀다 |
 | `_reload_library()` | 저장 폴더가 바뀌면 다시 읽는다. 저장하지 않은 캡처는 남긴다 |
 | `_trim_history(limit=150)` | 넘치면 뒤에서부터 제거 |
-| `populate()` / `add_entry(entry)` / `_make_item(e)` | 리스트 전체 다시 채우기 / 맨 앞에 하나 추가 / 썸네일 항목 생성 |
+| `populate()` / `add_entry(entry)` / `_make_item(e)` | 리스트 전체 다시 채우기 / 맨 앞에 하나 추가 / 항목 생성. 파일로만 있는 캡처는 그림을 읽지 않고 빈칸으로 둔다 |
+| `_read_next_thumbnail()` / `_refresh_item(e)` | 목록이 그려질 때마다, 보이는 빈칸 가운데 하나를 읽는다. 창이 숨어 있으면 아무것도 읽지 않는다 / 항목의 그림과 이름을 다시 쓴다 |
 | `_select_only(row)` | 그 행만 선택하고 현재 항목으로 (다중 선택 모드에서 `setCurrentRow` 가 기존 선택을 안 지우는 문제 대응) |
 | `_current_entry()` / `_selected_rows()` / `_selected_entries()` | 현재 항목 / 선택 행(없으면 현재 행) / 선택 항목 |
 | `_on_row_changed(row)` / `_refresh_info()` | 미리보기 갱신 / 아래 정보 줄·제거 버튼 개수 |
-| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `COPIES_DIR`(`~/.pincapture/clipboard/`) 에 임시 PNG. `clear_copies()` 가 복사할 때마다, 앱이 켜질 때와 끝날 때(`clear_copies_at_exit`) 비운다. 복사하지 못한 것이 있으면 몇 개인지 알린다 |
+| `_as_files(entries, folder)` | 캡처마다 파일 하나. 저장 안 된 캡처는 `folder` 에 임시 PNG 로 쓴다. 쓰지 못한 것은 빠지고, 부른 쪽이 몇 개인지 알린다 |
+| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 임시 PNG 는 `COPIES_DIR`(`~/.pincapture/clipboard/`). `clear_copies()` 가 복사할 때마다, 앱이 켜질 때와 끝날 때(`clear_copies_at_exit`) 비운다 |
+| `_drag(entries)` | 파일 URL 묶음을 `QDrag` 로. `CopyAction` 만 허락해서 탐색기가 원래 파일을 옮기지 않는다. 임시 PNG 는 `DRAGGED_DIR`(`~/.pincapture/dragged/`). 받은 프로그램이 나중에 읽기도 해서, 앱이 켜질 때와 끝날 때만 비운다 |
+| `build_library_menu()` | 우클릭 메뉴와, 메뉴 항목마다 부를 함수. 목록에서는 고른 캡처 모두, 미리보기에서는 크게 보이는 하나에 적용한다. 메뉴가 열린 동안 새로 찍어서 선택이 바뀌었으면 아무것도 하지 않는다 |
+| `_show_selected_in_folder()` | 폴더를 탐색기로 열고 그 파일들을 골라 둔다(`show_in_folder`, `SHOpenFolderAndSelectItems`) |
+| `_rename_selected()` | 확장자는 두고 파일 이름만 바꾼다(`rename_file`). 있는 파일은 덮어쓰지 않고, 못 바꾸면 이유를 알리고 다시 묻는다 |
+| `_trash_selected()` | 파일을 휴지통으로 보내고(`QFile.moveToTrash`) 목록에서도 뺀다. 저장 안 된 캡처는 그대로 둔다. 휴지통이 없는 곳이면 지우지 않고 실패한다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |
 | `_pin_selected()` | 모두 핀, 32px 씩 계단식 배치 |
 | `_open_folder()` | 저장 폴더 열기 (없으면 생성). 안 열리면 알린다 |
@@ -409,7 +419,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 6. 단일 인스턴스 확인: `SINGLETON_NAME` 에 300 ms 안에 연결되면 `show`/`tray` 를 보내고 종료 코드 0 (`show` 전에는 `AllowSetForegroundWindow(ASFW_ANY)`).
 7. 아니면 `removeServer`(비정상 종료 잔여물) → `QLocalServer` + `UserAccessOption` → `listen`.
 8. Windows: `CreateMutexW(APP_MUTEX_NAME)` 를 `_APP_MUTEX` 에 보관 (프로세스가 끝나면 OS 가 해제).
-9. `clear_copies()`, `aboutToQuit` → `clear_copies_at_exit` (12.6절의 임시 PNG). 단일 인스턴스 확인보다 앞에 두면 실행 중인 앱이 클립보드에 올려 둔 파일을 지운다.
+9. `clear_copies()`, `aboutToQuit` → `clear_copies_at_exit` (12.6절의 임시 PNG, 두 폴더 모두). 단일 인스턴스 확인보다 앞에 두면 실행 중인 앱이 클립보드에 올려 둔 파일을 지운다.
 10. `keep_broken_config()` → `prepare_config()`. 이것도 단일 인스턴스 확인 뒤에 둔다. 곧 끝날 두 번째 실행이 설정 파일을 바꾸면 사용자에게 알릴 수 없다.
 11. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 읽을 수 없던 설정 파일 안내나 `announce_hotkey_failures()`.
 12. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
@@ -563,7 +573,7 @@ sequenceDiagram
 | **앱 버전** | `APP_VERSION` 한 곳 + 파일 맨 위 주석 이력. 태그는 `vX.Y.Z` 가 `APP_VERSION` 과 같아야 CI 통과 |
 | **색·스타일** | 색 상수(`ACCENT` 등)와 `_build_ui`·`ToolButton`·`_header_btn` 의 스타일시트. 미리보기 배경·오버레이 어둡기는 `PreviewPane.paintEvent`·`SelectionOverlay.paintEvent` 에 직접 |
 | **앱 아이콘** | `make_app_icon`. 소스 실행은 `~/.pincapture/pincapture.ico` 를 한 번만 만들므로 바꾼 뒤 그 파일을 지워야 바로가기·작업 표시줄에 반영. EXE 아이콘은 다시 빌드 |
-| **저장 파일 이름** | `MainToolbar._save_image` (일괄 저장·임시 복사 파일 이름은 `_save_selected_as`, `_copy_selected`) |
+| **저장 파일 이름** | `MainToolbar._save_image` (일괄 저장·임시 파일 이름은 `_save_selected_as`, `_as_files`) |
 | **보관함 개수** | 시작 시 불러오는 수: `_scan_existing_files` (60). 최대 보관: `_trim_history` (150). 썸네일 폭: `HistoryEntry.THUMB_W` |
 | **캡처 차단 안내** | `MainToolbar._capture_blocked` (안내 창·트레이 알림). 판정 기준은 `is_mostly_black`, `screens_capture_blocked` (`is_pure_black` 은 완전 검정) |
 | **새 명령줄 옵션** | `main()` 의 `argparse`. 다른 인스턴스에 전달해야 하면 새 메시지를 정해 `_on_singleton_msg` 에 처리 추가 (18절 표 갱신). 설치 프로그램이 쓰는 옵션이면 `PinCapture.iss` |
