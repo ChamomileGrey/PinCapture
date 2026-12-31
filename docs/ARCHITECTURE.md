@@ -225,7 +225,7 @@ Win32 `RegisterHotKey` 로 조합을 등록하고 `WM_HOTKEY` 를 받는다. 등
 | `app_icon_path()` | EXE 면 EXE 자신, 소스면 `~/.pincapture/pincapture.ico` (없을 때만 `make_app_icon` 으로 생성) |
 | `relaunch_command()` | `launch_argv()` 를 한 줄 명령으로 |
 | `_GUID`, `_PROPERTYKEY`, `_PROPVARIANT`, `_IID_IPropertyStore`, `_FMTID_AppUserModel`, `_PKEY` | `System.AppUserModel.*` 속성용 ctypes 정의 |
-| `_special_folder(name)` | `SHGetFolderPathW` (Desktop/Startup/Programs) |
+| `_special_folder(name)` | `SHGetFolderPathW` (Desktop/Startup/Programs). 폴더가 없으면 만듦 |
 | `_com_method`, `_propstore_set(ps, props)` | `IPropertyStore` vtable 직접 호출 (2 Release, 6 SetValue, 7 Commit), `VT_LPWSTR` 값 기록 |
 | `write_shortcut(lnk, argv, folder, icon)` | `.lnk` 를 쓰고 그 안에 `System.AppUserModel.ID` 도 넣음 (10절) |
 | `set_window_taskbar_identity(hwnd)` | 메인 창에 ID + `RelaunchCommand` + `RelaunchDisplayNameResource` + `RelaunchIconResource`. `main()` 이 **창을 보이기 전에** 호출 |

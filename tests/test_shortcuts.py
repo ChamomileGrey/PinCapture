@@ -78,6 +78,8 @@ def test_a_shortcut_that_cannot_be_made(pc, places):
     assert what == "바탕화면에 바로가기를 만들지 못했어요." and why
 
 
-def test_the_real_folders_are_known(pc):
+def test_the_real_folders_are_there(pc):
+    """Windows makes a folder that is missing, as one was on the build machine."""
     for name in ("Desktop", "Startup", "Programs"):
-        assert pc._special_folder(name).is_absolute()
+        folder = pc._special_folder(name)
+        assert folder.is_absolute() and folder.is_dir(), name

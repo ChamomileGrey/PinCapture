@@ -5094,8 +5094,9 @@ if IS_WINDOWS:
             raise _ct.WinError(hr)
 
     def _special_folder(name: str) -> Path:
+        """Windows 기본 폴더. 지워졌거나 아직 없으면 Windows 가 만든다(CSIDL_FLAG_CREATE)."""
         buf = _ct.create_unicode_buffer(260)
-        _check(_ct.windll.shell32.SHGetFolderPathW(None, _CSIDL[name], None, 0, buf))
+        _check(_ct.windll.shell32.SHGetFolderPathW(None, _CSIDL[name] | 0x8000, None, 0, buf))
         return Path(buf.value)
 
     def _com_method(obj, index, *argtypes):
