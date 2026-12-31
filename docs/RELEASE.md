@@ -7,13 +7,14 @@
 
 ## 1. 버전 올리기
 
-세 곳을 **함께** 바꿔요.
+네 곳을 **함께** 바꿔요. 하나라도 빠지면 `tests/test_version.py`가 실패해요.
 
 | 위치 | 바꿀 내용 |
 |---|---|
 | `pincapture.py`의 `APP_VERSION = "X.Y.Z"` | 큰따옴표, `=` 양쪽 공백 한 칸 형식을 그대로 유지해요. `build.py`와 CI가 정규식으로 읽어요 |
 | `pincapture.py` 맨 위 이력 주석 | `#   vX.Y.Z YYYY-MM-DD  <도구> (<모델>) — 요약` 한 줄을 추가하고, `Modified:` 줄의 날짜와 모델을 갱신해요 |
-| `CHANGELOG.md` | `[Unreleased]` 내용을 `## [X.Y.Z] - YYYY-MM-DD` 아래로 옮기고, 빈 `[Unreleased]`를 남겨요 |
+| `CHANGELOG.md` | `[Unreleased]` 내용을 `## [X.Y.Z] - YYYY-MM-DD` 아래로 옮기고, 빈 `[Unreleased]`를 남겨요. 날짜는 게시하는 날이에요 |
+| `README.md`의 `현재 버전` | `X.Y.Z` |
 
 함께 확인할 것:
 - 동작이나 버튼 이름이 바뀌었으면 `installer/docs/사용법.txt`를 고쳐요. UTF-8 BOM + CRLF를 지켜야 해요. 아래 명령이 `True True`라고 해야 해요.

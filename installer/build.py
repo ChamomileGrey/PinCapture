@@ -1,4 +1,4 @@
-# PinCapture installer build — v0.10.5 — one command from source to setup.exe
+# PinCapture installer build — v0.11.0 — one command from source to setup.exe
 # Created: 2026-10-22 by Claude Opus 5.5 via Claude Code
 # Install path: D:/Tools/PinCapture/installer/build.py
 # Changelog:
@@ -13,6 +13,7 @@
 #   v0.8.0 2026-10-26 Grok 4.7 — if installer/build is locked, say which PinCapture.exe to close;
 #                     smoke test runs in an isolated home (own config.json and save_dir)
 #   v0.10.5 2026-12-30 Claude Code — bundle check no longer expects pynput (removed from the app)
+#   v0.11.0 2026-12-31 Claude Code — release note says when the app does use the internet
 """
 Build PinCapture-Setup-<version>.exe.
 
@@ -187,7 +188,7 @@ SHA-256: {digest}
   · 최근 핀 다시 열기 Ctrl+Alt+R / 클릭 통과 해제 Ctrl+Alt+X
   · 핀 표시 Ctrl+Alt+M / 스포이트 Ctrl+Alt+C / 자 Ctrl+Alt+D
   · 업데이트: 새 설치 파일을 실행하면 됩니다. 제거: 시작 메뉴에서 핀캡처 우클릭 → [제거]
-  · 핀캡처는 인터넷에 연결하지 않습니다.
+  · 핀캡처는 평소에 인터넷에 연결하지 않습니다. 수식 기능의 [설치]를 눌렀을 때만 필요한 파일을 받습니다.
 """, encoding="utf-8-sig")
 
 

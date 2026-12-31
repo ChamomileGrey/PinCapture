@@ -6,6 +6,7 @@
 ;                     관리자 권한 인스턴스 감지, 무인 업데이트 후 재실행, 제거 시 설정 삭제 선택
 ;   v0.7.0 2026-10-26 Grok 4.7 — 게시자 이름을 ChamomileGrey 로 (build.py PUBLISHER 와 같음). AppId 는 그대로
 ;   v0.10.5 2026-12-30 Claude Code — 업그레이드 때 더는 쓰지 않는 six 의 라이선스 파일을 지움
+;   v0.11.0 2026-12-31 Claude Code — 업그레이드 때 자동 실행 칸을 지난번 선택이 아니라 지금 상태로 엶
 ;
 ; 빌드는 installer\build.py 가 함 (AppVersion 을 /DAppVersion=x.y.z 로 넘김).
 ; 직접 컴파일: ISCC.exe /DAppVersion=0.6.0 PinCapture.iss   (먼저 build.py --no-setup 으로 build\dist 생성)
