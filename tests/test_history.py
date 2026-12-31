@@ -1,11 +1,12 @@
 """History pane (보관함): multi-select copy / save / pin / remove (v0.5.3)."""
+import datetime
 import os
 import pathlib
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from conftest import spin
 
@@ -149,3 +150,87 @@ def test_keyboard_shortcuts(pc, toolbar, tmp_path):
     QTest.keyClick(L, Qt.Key.Key_Delete)
     assert L.count() == 0 and not toolbar.history
     assert "아직 캡처가 없어요" in toolbar.info.text()
+
+
+def test_one_file_that_cannot_be_read_does_not_empty_the_list(pc, toolbar, tmp_path, monkeypatch):
+    save = _setup(pc, toolbar, tmp_path)
+    (save / "a folder.png").mkdir()
+
+    class Offline:
+        name = path = "in the cloud.png"
+
+        def is_file(self):
+            return True
+
+        def stat(self):
+            raise OSError("The cloud file provider is not running")
+    scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda folder: [Offline(), *scandir(folder)])
+    toolbar.history = []
+    toolbar._scan_existing_files()
+    assert [pathlib.Path(e.path).name for e in toolbar.history] == [f"캡처_2026102{i}_120000.png" for i in (2, 1, 0)]
+
+
+def test_another_save_folder_shows_its_own_captures(pc, toolbar, tmp_path, monkeypatch):
+    """The list kept showing the old folder until the next start. A capture that is not saved exists only here."""
+    _setup(pc, toolbar, tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    for name, day in (("older.png", 1e9), ("newer.jpg", 4e9)):
+        _img(30, 20, "red").save(str(other / name))
+        os.utime(other / name, (day, day))
+    toolbar.listw.setCurrentRow(1)
+    toolbar._remove_selected()
+
+    def accept(folder):
+        monkeypatch.setattr(pc.SettingsDialog, "exec",
+                            lambda dialog: toolbar.cfg.update(save_dir=folder) or QDialog.DialogCode.Accepted)
+        toolbar.open_settings()
+        shown = [toolbar.listw.item(i).toolTip() for i in range(toolbar.listw.count())]
+        assert shown == [e.path or unsaved for e in toolbar.history]
+        return [pathlib.Path(path).name for path in shown]
+
+    unsaved = "저장하지 않은 캡처 (메모리)"
+    kept = [unsaved, "캡처_20261021_120000.png", "캡처_20261020_120000.png"]
+    assert accept(toolbar.cfg["save_dir"]) == kept              # what was taken off the list stays off
+    assert accept(str(other)) == ["newer.jpg", unsaved, "older.png"]
+
+
+def test_newest_first_when_the_clock_goes_back(pc, toolbar, monkeypatch):
+    """Summer time ends by showing one hour twice, so the later capture has the earlier time of day."""
+    back = 1793512800.0                                         # 2026-11-01 06:00 UTC, as in New York
+
+    class LocalTime(datetime.datetime):
+        @classmethod
+        def fromtimestamp(cls, seconds):
+            return super().fromtimestamp(seconds - 3600 if seconds >= back else seconds)
+    monkeypatch.setattr(datetime, "datetime", LocalTime)
+    save = pathlib.Path(toolbar.cfg["save_dir"])
+    save.mkdir(parents=True, exist_ok=True)
+    for name, seconds in (("before.png", back - 300), ("after.png", back + 600)):
+        (save / name).touch()
+        os.utime(save / name, (seconds, seconds))
+    toolbar.history = []
+    toolbar._scan_existing_files()
+    assert [pathlib.Path(e.path).name for e in toolbar.history] == ["after.png", "before.png"]
+    toolbar.history = [pc.HistoryEntry(image=_img(4, 4, "red"), when=back)]
+    toolbar._reload_library()
+    assert [e.path and pathlib.Path(e.path).name for e in toolbar.history] == ["after.png", None, "before.png"]
+
+
+def test_a_save_folder_that_cannot_be_opened(pc, toolbar, tmp_path, monkeypatch):
+    """The button did nothing."""
+    works = True
+    monkeypatch.setattr(pc.QDesktopServices, "openUrl", staticmethod(lambda url: works))
+    toolbar._open_folder()
+    assert getattr(toolbar, "_notice_toast", None) is None
+    works = False                                               # Windows refused
+    toolbar._open_folder()
+    assert "열지 못했어요" in toolbar._notice_toast.label.text()
+    works = True
+    (tmp_path / "file").write_text("in the way")
+    for folder in (str(tmp_path / "file" / "captures"), "C:\\a\0b", "x" * 40000):
+        toolbar.cfg["save_dir"] = folder
+        toolbar._scan_existing_files()                          # also at the start, where an error would end PinCapture
+        toolbar._open_folder()
+        assert folder in toolbar._notice_toast.label.text()

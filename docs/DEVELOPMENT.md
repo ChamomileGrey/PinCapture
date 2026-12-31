@@ -4,8 +4,7 @@
 
 | 찾는 것 | 문서 |
 |---|---|
-| 명령 요약, 작업 규칙, 불변 조건, 개인정보 규칙 | `AGENTS.md` |
-| 코드 구조, 설정 키 목록, 환경 변수 | `docs/ARCHITECTURE.md` |
+| 코드 구조, 설정 키 목록, 환경 변수, 깨뜨리면 안 되는 규칙 | `docs/ARCHITECTURE.md` |
 | 배포 절차, 수동 시험 | `docs/RELEASE.md` |
 | 최종 사용자 안내 | `installer/docs/사용법.txt` |
 
@@ -58,6 +57,7 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 | 경로 | 내용 |
 |---|---|
 | `~/.pincapture/config.json` | 설정. 시작할 때 읽은 직후 다시 저장하고, 설정 창에서 확인을 누를 때, `×`로 창을 트레이로 숨길 때, 종료·다시 시작할 때도 저장해요(Esc로 숨길 때는 저장하지 않아요). 키 목록은 `docs/ARCHITECTURE.md` 2절에 있어요 |
+| `~/.pincapture/config.bad.json` | 읽을 수 없던 설정 파일을 그대로 베껴 둔 것. 있던 것은 덮어써요 |
 | `~/.pincapture/pincapture.log` | 실행 기록. 시작할 때 512 KB를 넘었으면 `pincapture.log.old`로 바꿔요. `PINCAP_NO_LOG=1`이면 기록하지 않아요 |
 | `~/.pincapture/clipboard/` | 저장 안 된 캡처를 여러 개 한꺼번에 복사할 때 만드는 임시 PNG. 다음 다중 복사 때, 앱이 끝날 때, 켜질 때 비워요 |
 | `~/.pincapture/pincapture.ico` | 소스 실행판 바로가기와 작업 표시줄용 아이콘(처음 한 번만 만들어요). EXE는 EXE에 들어 있는 아이콘을 써요 |
@@ -65,7 +65,9 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 
 손으로 `config.json`을 고칠 때 주의할 점:
 - 앱을 끄고 고쳐요. 실행 중이면 창을 숨기거나 종료할 때 앱이 덮어써요.
-- **BOM 없는 UTF-8**로 저장해요. BOM이 있거나 JSON 문법이 틀리면 읽기에 실패하고(`[config] 읽기 실패, 기본값 사용`), 시작하면서 기본값으로 파일을 **덮어써요**.
+- **UTF-8**로 저장해요. BOM은 있어도 돼요.
+- JSON 문법이 틀리면 기본값으로 시작하면서 파일을 덮어써요. 고치던 파일은 `config.bad.json`으로 남고, 시작할 때 안내가 떠요.
+- 종류가 틀린 값(숫자 자리에 글자 등)은 그 값만 기본값으로 바뀌어요. 로그에 `[config] 쓸 수 없는 값이라 기본값 사용` 줄이 남아요.
 - 단축키는 `<ctrl>+<alt>+a`, `<ctrl>+<shift>+s`, `<print_screen>`처럼 적어요. `Ctrl+Alt+A`도 읽어요. 빈 문자열이면 그 단축키를 쓰지 않아요. 형식이 틀린 항목은 건너뛰고, 이유를 로그의 `[hotkey]` 줄과 설정 창에 보여 줘요.
 
 ## 4. 바로가기: 앱 설정 버튼과 설치 프로그램
@@ -103,8 +105,8 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
 | `[window]` | 캡처 후 창을 앞으로 가져오지 못함 |
 | `[singleton]` | 다른 실행에서 신호를 받음, `listen` 실패 |
 | `[taskbar]` | 작업 표시줄 식별 정보·바로가기 AppID 기록 실패 |
-| `[config]`, `[save]` | 설정 읽기·쓰기 실패, 일괄 저장 실패 |
-| `[history]` | 저장 폴더의 기존 캡처 스캔 실패(보관함이 비어 보일 때) |
+| `[config]`, `[save]` | 설정 읽기·쓰기 실패, 쓸 수 없는 설정값, 일괄 저장 실패 |
+| `[history]` | 저장 폴더의 기존 캡처 스캔 실패(보관함이 비어 보일 때), 읽을 수 없어 뺀 파일 |
 | `[quit]`, `[restart]`, `[args]`, `[mutex]` | `--quit` 결과, 재시작 실패, 무시한 인수, 뮤텍스 생성 실패 |
 
 ### 캡처가 검게 나와요
@@ -118,7 +120,7 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
   ```
 - **해결 순서**: 전자문서 보기 창 닫기 → 그 사이트의 브라우저 창 닫기 → PC 다시 시작 → 설정 → 앱에서 `ezPDFReader 2.0G` 제거(서비스는 남을 수 있어요).
 - **오탐**: 모니터가 하나뿐인 PC에서 화면 전체가 실제로 검으면(전체 화면 게임 등) 같은 안내가 뜰 수 있어요. 반대로 한 모니터만 검게 만드는 제품은 감지하지 못해요.
-- **정책**: 감지와 안내만 해요. 우회 코드는 넣지 않아요(`AGENTS.md` 6장).
+- **정책**: 감지와 안내만 해요. 우회 코드는 넣지 않아요(`docs/ARCHITECTURE.md` 20절).
 
 ### 단축키가 안 먹어요
 
@@ -141,7 +143,7 @@ Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가�
 
 ### 설정이 초기화됐어요
 
-`config.json`이 깨졌거나 BOM이 붙어 있었을 가능성이 커요(3장). 앱은 기본값으로 시작하면서 파일을 덮어써요.
+`config.json`을 읽을 수 없으면 기본값으로 시작하고, 읽지 못한 파일은 `config.bad.json`으로 남겨요(3장). 핀캡처를 끄고 그 파일을 고친 다음 `config.json`으로 이름을 바꾸면 돌아와요.
 
 ## 6. DPI와 다중 모니터
 
