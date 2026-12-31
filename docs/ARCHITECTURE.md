@@ -5,7 +5,7 @@
 - 작성 기준: `APP_VERSION = "0.11.0"` (2026-12-31). 내용이 코드와 다르면 **코드가 맞다**.
 - 줄 번호는 금방 바뀌므로 쓰지 않음. 함수·클래스 이름으로 찾을 것 (`Ctrl+F` / `grep -n "def 이름"`).
 - 아래 절 순서 = 파일 안의 순서.
-- 관련: 실행·빌드 안내 `docs/DEVELOPMENT.md` (일부 오래됨), 빌드 `installer/build.py`, 설치 스크립트 `installer/PinCapture.iss`, 시험 `tests/`.
+- 관련: 실행·빌드 안내 `docs/DEVELOPMENT.md` (일부 오래됨), 빌드 `installer/build.py`, 설치 스크립트 `installer/PinCapture.iss`, 시험 `tests/`, 설치 파일 시험 `installer/try_setup.py` (자동 빌드에서만).
 
 `pincapture.py` 는 루트에서 옮기지 말 것. 소유자의 바로가기가 `D:\Tools\PinCapture\pincapture.py` 를 직접 실행하고, `installer/PinCapture.spec`·`installer/build.py`·`tests/` 가 이 경로에서 import 한다.
 

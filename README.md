@@ -162,8 +162,8 @@ Get-FileHash .\PinCapture-Setup-*.exe -Algorithm SHA256
 |---|---|
 | `pincapture.py` | 앱 소스 (버전·변경 이력은 맨 위) |
 | `tests/` | pytest 테스트 (Qt offscreen, 임시 홈과 임시 저장 폴더를 써서 실제 `~/.pincapture`와 저장 폴더, 실행 중인 핀캡처는 건드리지 않음) |
-| `installer/` | `build.py`, `PinCapture.spec`(PyInstaller onedir), `PinCapture.iss`(Inno Setup), 사용자 문서·라이선스 |
-| `.github/workflows/build.yml` | 테스트 + 설치 파일 빌드, `vX.Y.Z` 태그면 초안(draft) 릴리스 생성 |
+| `installer/` | `build.py`, `PinCapture.spec`(PyInstaller onedir), `PinCapture.iss`(Inno Setup), `try_setup.py`(자동 빌드에서 설치·업데이트·제거 시험), 사용자 문서·라이선스 |
+| `.github/workflows/build.yml` | 테스트 + 설치 파일 빌드와 시험, `vX.Y.Z` 태그면 초안(draft) 릴리스 생성 |
 | `docs/` | 개발 문서, 검토·사건 기록, 스크린샷 |
 
 자세한 개발 안내는 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), 배포 절차는 [docs/RELEASE.md](docs/RELEASE.md)를 봅니다.
