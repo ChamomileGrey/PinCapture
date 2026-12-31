@@ -108,7 +108,7 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
 | `[taskbar]` | 작업 표시줄 식별 정보·바로가기 AppID 기록 실패 |
 | `[config]`, `[save]` | 설정 읽기·쓰기 실패, 쓸 수 없는 설정값, 일괄 저장 실패 |
 | `[history]` | 저장 폴더의 기존 캡처 스캔 실패(보관함이 비어 보일 때), 읽을 수 없어 뺀 파일 |
-| `[library]` | 탐색기를 열지 못함, 휴지통으로 보내지 못한 파일 |
+| `[library]` | 탐색기를 열지 못함, 탐색기에서 골라 두지 못함, 휴지통으로 보내지 못한 파일 |
 | `[quit]`, `[restart]`, `[args]`, `[mutex]` | `--quit` 결과, 재시작 실패, 무시한 인수, 뮤텍스 생성 실패 |
 
 ### 캡처가 검게 나와요
