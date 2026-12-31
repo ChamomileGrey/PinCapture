@@ -24,8 +24,8 @@
 | 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
 | 8. 전역 단축키 | `_HotkeyWindow`, `_HotkeyHook`, `_HotkeyFilter`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기, 겹친 조합 먼저 받기 |
 | 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `write_shortcut`, `force_foreground` | AppUserModelID·재실행 정보, `.lnk` 파일 쓰기, 창 전경 전환 |
-| 10. 바로가기 | `create_shortcut` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk` |
-| 11. 설정 창 | `SettingsDialog` | 설정 편집 |
+| 10. 바로가기 | `create_shortcut`, `startup_enabled`, `set_startup` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk`, 자동 실행 켜고 끄기 |
+| 11. 설정 창 | `ScrollDialog`, `SettingsDialog` | 설정 편집 |
 | 12. 메인 창 | `ToolButton`, `MainToolbar` | UI, 트레이, 중복 실행 수신, 캡처 파이프라인, 보관함, 종료 |
 | 13. 자가 점검 | `run_selftest` | `--selftest`: 창들을 PNG 로 렌더링 |
 | 14. 종료 요청 | `_send_quit_to_running` | `--quit`: 실행 중인 인스턴스 종료 |
@@ -63,7 +63,7 @@ flowchart LR
 | 3 | `app_dir()` | 프로그램 폴더 (바로가기 "시작 위치", 재시작 `cwd`) |
 | 4 | `_CONFIG_DIR`, `LOG_PATH` | `Path.home()/.pincapture`, 그 안의 `pincapture.log` — **import 시점에 고정됨** |
 | 5 | `_setup_logging()` | `PINCAP_NO_LOG` 가 없으면 stdout/stderr 를 `_Tee` 로 콘솔+로그에 동시 기록. 512 KB 넘으면 `.log.old` 로 회전. 첫 줄에 시각·버전·`exe`/`py`·Python·인수 |
-| 6 | `sys.excepthook = _excepthook` | 처리 안 된 예외를 로그에 쓰고 `_msgbox` 로 표시 (pythonw 는 콘솔이 없으므로) |
+| 6 | `sys.excepthook = _excepthook` | 처리 안 된 예외를 로그에 쓰고 `_msgbox` 로 표시 (pythonw 는 콘솔이 없으므로). 이벤트 루프가 도는 중이면 앱은 계속 돌고 있으니 그렇게 적고, 아니면 켜지 못했다고 적는다 |
 | 7 | Qt import | 먼저 `QtCore` 만 `try` 로 import. `ImportError` 면 `_handle_missing_deps` |
 | 8 | `_singleton_name()` → `SINGLETON_NAME` | 중복 실행 방지 파이프 이름 (아래 18절) |
 | 9 | `ACCENT`, `BG`, `BORDER`, `TEXT`, `TEXT_SUB` … | 색 상수 (스타일시트·아이콘 공용) |
@@ -191,7 +191,7 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 - `thumbnail()`: 폭 `THUMB_W`(168) 썸네일을 한 번만 만들어 캐시. 파일은 `QImageReader.setScaledSize` 로 작게 읽음.
 - `label()`: 오늘이면 `HH:MM:SS`, 아니면 `MM/DD HH:MM` + 크기.
 
-`PreviewPane` — 어두운 배경에 현재 항목을 비율 유지로 표시, 원본보다 크게 늘리지 않음, 비었을 때 안내 문구.
+`PreviewPane` — 어두운 배경에 현재 항목을 비율 유지로 표시, 원본보다 크게 늘리지 않음. 캡처가 없으면 지금 쓸 수 있는 캡처 단축키를 보여 준다 (`set_hotkeys`, `_update_tooltips()` 가 부른다).
 
 ---
 
@@ -254,15 +254,24 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 - `Desktop`/`Startup` 을 만들 때 `Programs`(시작 메뉴)도 함께 갱신 — Windows 가 작업 표시줄 고정 때 AppID 가 같은 시작 메뉴 바로가기를 찾기 때문.
 - 결과는 `(성공 여부, 메시지)`. 못 만들었으면 메시지 둘째 줄이 Windows 의 오류 문장이다.
 
+자동 실행은 시작 프로그램 폴더의 `핀캡처.lnk` 가 있는지로 정해진다. 설정 파일에는 적지 않는다.
+
+- Windows 설정과 작업 관리자는 바로가기를 두고 `HKCU\…\Explorer\StartupApproved\StartupFolder`(`_STARTUP_OFF_KEY`)의 `핀캡처.lnk` 값에 표시한다. 첫 바이트가 홀수면 꺼 둔 것이고 값이 없으면 켜 둔 것이다. Microsoft 문서에는 없는 형식이라, 읽을 수 없으면 켜 둔 것으로 본다.
+- `startup_enabled()`: 바로가기가 있고 꺼 둔 표시가 없으면 참.
+- `set_startup(on)`: 켤 때는 `create_shortcut("Startup")` 뒤에 꺼 둔 표시를 지운다. 끌 때는 시작 프로그램 것만 지운다. 결과는 `(성공 여부, 메시지)`.
+- 설치 프로그램은 업데이트할 때 자동 실행 칸을 지금 상태로 맞춘다(`PinCapture.iss` 의 `CurPageChanged`). Inno Setup 은 지난번 선택을 기억하므로, 그대로 두면 앱에서 끈 것이 다시 켜진다.
+
 ---
 
 ## 11. 설정 창: `SettingsDialog` / 안내·정보
 
-- `WelcomeDialog(cfg, hotkey_failed=…)`: 단축키(`hotkey_label` 로 `Ctrl+Alt+A` 처럼 표시)와 핀 사용법. 쓸 수 없는 단축키가 있으면 그 위에 이유를 적는다. 후원 버튼은 없다.
-- `AboutDialog`: 버전, `APP_PUBLISHER` / `APP_PUBLISHER_EN`, 라이선스 요약, `third_party_notices_path()` 열기, `open_kofi()` (`KOFI_URL` = `https://ko-fi.com/chamomilegrey`).
+- `ScrollDialog`: 아래 세 창의 뼈대. 내용(`body`)은 스크롤 영역에 있고 단추 줄(`bottom`)은 그 밖에 있어 늘 보인다. 열릴 때 `_fit()` 이 글이 잘리지 않는 높이를 재고, 화면보다 길면 화면에 맞춘다. 그냥 두면 화면이 낮은 노트북에서 단추가 화면 밖으로 나간다. 스크롤하다가 지나간 칸의 값이 바뀌지 않게, 눌러서 고른 `QComboBox`·`QSpinBox` 만 휠을 받는다.
+- `WelcomeDialog(cfg, hotkey_failed=…)`: 단축키(`hotkey_label` 로 `Ctrl+Alt+A` 처럼 표시)와 핀 사용법. 쓸 수 없는 단축키가 있으면 그 위에 이유를 적는다. "자세한 사용법" 은 `open_doc("사용법.txt")`. 후원 버튼은 없다.
+- `AboutDialog`: 버전, `APP_PUBLISHER` / `APP_PUBLISHER_EN`, 라이선스 요약, `open_doc("THIRD_PARTY_NOTICES.txt")`, `open_kofi()` (`KOFI_URL` = `https://ko-fi.com/chamomilegrey`).
+- `open_doc(name)`: 함께 설치되는 문서를 연다. 설치본은 프로그램 폴더, 소스 실행은 `installer/docs`. 열지 못하면 있어야 할 곳을 알려 준다.
 - `prepare_config()` / `should_auto_welcome()`: 첫 실행에만 안내를 자동으로 연다. `--tray` 이고 트레이가 있으면 열지 않는다.
-- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed, hotkey_shared)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1), 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다, 겹치지만 먼저 받는 단축키).
-- `_accept()`: `normalize_hotkey` 로 단축키를 검사하고 설정 파일 표기로 맞춤 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로.
+- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed, hotkey_shared)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "시작과 바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1)와 "수식", 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다, 겹치지만 먼저 받는 단축키).
+- `_accept()`: `normalize_hotkey` 로 단축키를 검사하고 설정 파일 표기로 맞춤 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로. 자동 실행은 칸이 바뀌었을 때만 `set_startup` 을 부르고, 안 되면 이유를 보여 주고 창을 닫지 않는다.
 - 저장과 단축키 재등록은 호출한 쪽(`MainToolbar.open_settings`)이 한다.
 
 ---
@@ -288,13 +297,13 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 - 회색 구분선(`_divider`) 아래가 보관함. `보관함` 제목은 동작 버튼과 같은 줄이다 (`b_copy`, `b_save`, `b_pin_sel`, `b_folder`, 오른쪽 `b_remove`). 두 구역 제목은 `SECTION_TITLE_QSS` 를 같이 쓴다.
 - 아래: `QSplitter(preview, listw)`. `listw` 너비는 `THUMB_W + 48` 로 고정(한 열). 미리보기가 남는 폭을 가져간다. `ExtendedSelection`(Ctrl/Shift/드래그 다중 선택).
 - `QShortcut` 3개 (`WidgetWithChildrenShortcut`): `Copy` → `_copy_selected`, `Delete` → `_remove_selected`, `SelectAll` → `listw.selectAll` (리스트 기본 Ctrl+C 텍스트 복사를 덮어씀).
-- 맨 아래 `info` 라벨 (`_refresh_info`).
+- 맨 아래 `info` 라벨 (`_refresh_info`). 캡처가 없으면 저장 폴더, 자동 저장이 꺼져 있으면 저장하지 않는다는 말.
 - 스타일시트는 `_build_ui`, `ToolButton`, `IconToolButton`, `_header_btn` 에 직접 있음. 간격은 8px 격자(바깥 여백 16).
 - `_update_tooltips()`: 캡처·아이콘 버튼 툴팁에 이름·설명·현재 단축키를 항상 남긴다. 그리기·글자 복사·최근 핀은 조건이 없을 때 그 아래에 이유를 붙인다. `_sync_pin_tools()`: 다섯 아이콘은 항상 켠다. 끄면 클릭이 슬롯까지 가지 않는다. `_markup_current` 는 `start_pin_markup` 과 같다(버튼·`Ctrl+Alt+M`). 이미 떠 있는 핀을 옮기거나 키우지 않고 그 창에서 그린다. 고른 캡처와 같은 핀(`cacheKey` 또는 `image_signature`, ARGB 전체 픽셀 SHA-256)이 있으면 그 핀이고, 없으면 맨 앞 핀이다. 그때는 테두리를 잠깐 굵게 하고 맨 앞 핀에 그린다고 알려 준다. 맨 앞은 숨기거나 최소화하지 않은 핀 중 가장 최근에 만들거나, 누르거나, 활성화한 핀이다. 다른 핀의 표시는 먼저 끝낸다. 핀을 숨기거나 최소화하거나 없애면 도구 창도 닫는다. 핀이 하나도 없을 때만 고른 캡처로 새 핀을 만든다. 낙서와 자는 Shift 로 0·45·90°에 붙인다. 메인 창이 앞에 있으면 `_present_pin` 으로 핀을 먼저 앞으로 가져온 뒤 표시를 시작하고, 클릭이 끝난 뒤 `_present_pin_soon` 으로 한 번 더 가져온다. `btn_ocr` 왼쪽 클릭은 글자 모드(`clicked` 의 bool 을 모드로 받지 않음). 읽는 중에 다시 누르면 `읽는 중…` 토스트. 우클릭은 `build_ocr_mode_menu` 와 같은 목록이다. 아이콘 전용이고 붙박이 메뉴는 없다. 스포이트·자는 이미 고르는 중이면 토스트만 하고, 예외나 모니터 없음은 안내한 뒤 `_capturing` 을 푼다.
 
 ### 12.3 트레이와 창 동작
 
-- `_build_tray()` / `_tray_menu()`: 창 열기·숨기기 / 캡처 4종 / 빠른 안내·설정·정보·후원하기 / 다시 시작 / 종료. 후원하기는 `open_kofi()` 만 호출한다. 클릭·더블클릭(`_on_tray_activated`) = `_toggle_window`. `QSystemTrayIcon.isSystemTrayAvailable()` 가 거짓이면(offscreen) `_tray` 는 `None` — 트레이를 쓰는 코드는 `None` 을 확인할 것. 메뉴 구성은 `_tray_menu()` 로 트레이 없이도 만들 수 있다.
+- `_build_tray()` / `_tray_menu()`: 창 열기·숨기기 / 캡처 4종 / 최근 핀 다시 열기·클릭 통과 해제 / 빠른 안내·설정·정보·후원하기 / 다시 시작 / 종료. 메뉴가 열릴 때마다 `_sync_tray_labels` 가 이름 옆의 단축키를 지금 것으로 맞춘다. `_usable_hotkey(mode)` 는 정하지 않았거나 등록하지 못한 단축키면 빈 문자열이라, 안 되는 키를 알려 주지 않는다 (첫 화면, 핀 안내도 같다). 후원하기는 `open_kofi()` 만 호출한다. 클릭·더블클릭(`_on_tray_activated`) = `_toggle_window`. `QSystemTrayIcon.isSystemTrayAvailable()` 가 거짓이면(offscreen) `_tray` 는 `None` — 트레이를 쓰는 코드는 `None` 을 확인할 것. 메뉴 구성은 `_tray_menu()` 로 트레이 없이도 만들 수 있다.
 - `closeEvent`: 트레이가 있으면 닫지 않고 숨김 + 첫 번째만 안내 알림. 없으면 `quit_app()`.
 - `keyPressEvent`: `Esc` = 숨김 (트레이가 있을 때).
 - `_bring_to_front(_retry=3)`: `show` → `raise_` → 이 창을 막는 창(설정 등)이 열려 있으면 그 창을 다시 앞에 → Windows 면 `force_foreground`, 실패 시 150 ms 뒤 재시도 → 그래도 안 되거나 Windows 가 아니면 `activateWindow`. 메인 창이 설정 창을 가리면 둘 다 누를 수 없게 된다.
@@ -544,7 +553,7 @@ sequenceDiagram
 
 | 바꿀 것 | 고칠 곳 |
 |---|---|
-| **UI 문구** | 번역 테이블 없음 — `pincapture.py` 안의 리터럴. 위치: `_excepthook`, `_handle_missing_deps`, `SelectionOverlay.paintEvent`(안내 태그), `PinWindow`(툴팁·`contextMenuEvent`), `PreviewPane.paintEvent`, `create_shortcut`, `SettingsDialog`, `MainToolbar` 의 `_build_ui`·`_update_tooltips`·`_build_tray`·`closeEvent`·`_capture_blocked`·`_notify`·`_refresh_info`·`_copy_selected`·`_save_selected_as`. 말투는 해요체로 통일하는 중 (예전 문구는 반말). 시험이 일부 문구를 검사: `tests/test_history.py`(`"2개 선택"`, `"목록에서 제거 (2)"`, `"아직 캡처가 없어"`), `tests/test_capture_blocked.py`(`"전자문서"`, `"닫"`, 버튼에 `"다시 시작"` 없음). 버튼·메뉴 이름을 바꾸면 `installer/docs/사용법.txt` 와 `docs/images/*.png`(13절 방법으로 다시 생성)도. 설치 프로그램 문구는 `installer/PinCapture.iss` 에 따로 |
+| **UI 문구** | 번역 테이블 없음 — `pincapture.py` 안의 리터럴. 위치: `_excepthook`, `_handle_missing_deps`, `SelectionOverlay.paintEvent`(안내 태그), `PinWindow`(툴팁·`contextMenuEvent`), `PreviewPane.paintEvent`, `create_shortcut`, `SettingsDialog`, `MainToolbar` 의 `_build_ui`·`_update_tooltips`·`_build_tray`·`closeEvent`·`_capture_blocked`·`_notify`·`_refresh_info`·`_copy_selected`·`_save_selected_as`. 말투는 모두 해요체이고 `tests/test_texts.py` 가 소스를 읽어 검사한다. 다른 시험도 일부 문구를 검사: `tests/test_history.py`(`"2개 선택"`, `"목록에서 제거 (2)"`, `"아직 캡처가 없어요"`), `tests/test_capture_blocked.py`(`"전자문서"`, `"닫"`, 버튼에 `"다시 시작"` 없음). 버튼·메뉴 이름을 바꾸면 `installer/docs/사용법.txt` 와 `docs/images/*.png`(13절 방법으로 다시 생성)도. 설치 프로그램 문구는 `installer/PinCapture.iss` 에 따로 |
 | **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 (`_try_capture` 를 거쳐 부른다) ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `HOTKEY_LABELS` (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
 | **새 설정** | ① `DEFAULTS` 에 키 (기존 사용자는 `load_config` 병합으로 자동 기본값) ② `SettingsDialog.__init__` 에 위젯, `_accept` 에서 `cfg` 에 기록 ③ 쓰는 곳에서 `self.cfg["키"]` ④ 시험 픽스처가 끄거나 고정해야 하면 `tests/conftest.py` 의 `toolbar` 의 `cfg.update` ⑤ 2절 표, `사용법.txt` |
 | **새 트레이 메뉴 항목** | `MainToolbar._build_tray` 에 `m.addAction(문구, 슬롯)`. 트레이가 없는 환경(`_tray is None`)에서도 같은 기능에 닿을 길이 필요하면 메인 창 버튼도 |

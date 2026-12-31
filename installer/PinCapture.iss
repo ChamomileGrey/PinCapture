@@ -102,6 +102,7 @@ const
 var
   AppWasRunning: Boolean;
   AppRunningElevated: Boolean;
+  TasksShown: Boolean;
 
 function OpenMutexW(DesiredAccess: Cardinal; InheritHandle: Integer; Name: String): THandle;
   external 'OpenMutexW@kernel32.dll stdcall';
@@ -131,6 +132,21 @@ end;
 function IsUpgrade(): Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\{#AppExe}'));
+end;
+
+{ 업데이트할 때 자동 실행 칸은 지난번 선택이 아니라 지금 상태로 연다.
+  지난번 선택대로 두면, 핀캡처 설정에서 끈 자동 실행을 업데이트가 다시 켠다. /SILENT 여도 이 화면을 거친다. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID <> wpSelectTasks) or TasksShown then
+    Exit;
+  TasksShown := True;
+  if not IsUpgrade() or (ExpandConstant('{param:TASKS}{param:MERGETASKS}') <> '') then
+    Exit;
+  if FileExists(ExpandConstant('{userstartup}\{#AppName}.lnk')) then
+    WizardSelectTasks('autostart')
+  else
+    WizardSelectTasks('!autostart');
 end;
 
 function WasAppRunning(): Boolean;

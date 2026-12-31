@@ -156,6 +156,8 @@ def message_on_the_screen():
 
 def with_settings_open():
     settings = QApplication.activeModalWidget()
+    held["settings: all of the window is on the screen"] = (
+        settings.screen().availableGeometry().contains(settings.frameGeometry()))
     settings.move(60, 40)
     pc.force_foreground(int(settings.winId()))
     held["settings: open and in front"] = in_front(settings)
