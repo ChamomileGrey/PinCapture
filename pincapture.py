@@ -5723,7 +5723,7 @@ class SettingsDialog(ScrollDialog):
         f1.addRow(_muted("캡처 파일이 쌓이는 곳이에요. 사진 폴더가 클라우드에 있으면 캡처도 함께 동기화돼요."))
         h = QHBoxLayout()
         self.ed_dir = QLineEdit(cfg["save_dir"])
-        self.ed_dir.setToolTip("캡처 이미지를 저장할 폴더예요.")
+        self.ed_dir.setToolTip("캡처 이미지를 저장할 폴더예요. 이름만 적으면 사진 폴더 안에 만들어요.")
         btn_browse = QPushButton("찾아보기")
         btn_browse.setToolTip("저장할 폴더를 골라 주세요.")
         btn_browse.clicked.connect(self._browse)
@@ -5923,7 +5923,9 @@ class SettingsDialog(ScrollDialog):
                 QMessageBox.warning(self, "자동 실행", message)
                 return
         c = self._cfg
-        c["save_dir"] = self.ed_dir.text().strip() or _default_save_dir()
+        # 드라이브 없이 적은 폴더는 사진 폴더 안에 둔다. 그대로 두면 핀캡처를 켠 곳에 따라 달라진다
+        folder = self.ed_dir.text().strip() or _default_save_dir()
+        c["save_dir"] = os.path.abspath(os.path.join(os.path.dirname(_default_save_dir()), folder))
         c["filename_prefix"] = self.ed_prefix.text().strip() or "캡처"
         c["file_format"] = self.cb_format.currentText()
         c["jpg_quality"] = self.sp_quality.value()
