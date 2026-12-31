@@ -57,6 +57,8 @@
   · 핀 위 표시: 낙서(기본), 네모, 화살표, 형광펜, 모자이크 (떠 있는 핀 위에 바로 그림. 복사·저장에 합성, OCR 은 원본)
   · 스포이트(화면 색 HEX), 자(두 점의 물리 픽셀 거리)
   · 닫은 핀 다시 열기 (전역 단축키·트레이)
+  · 보관함: 이전 캡처를 다시 복사·저장·고정, 다른 프로그램으로 끌어다 놓기,
+    탐색기에서 보기·이름 바꾸기·휴지통으로 보내기
   · 전역 단축키, 트레이 상주, 자동 저장 + 클립보드 복사
 
 실행:  PinCapture.exe  (개발: python pincapture.py)
@@ -70,6 +72,7 @@
 
 import sys
 import os
+import re
 import json
 import math
 import hashlib
@@ -192,7 +195,6 @@ sys.excepthook = _excepthook
 
 def _find_python_with_deps() -> "str | None":
     """PySide6 가 설치된 다른 Python 실행 파일을 찾는다."""
-    import re
     import subprocess
     cands = []
     if IS_WINDOWS:
@@ -290,14 +292,14 @@ from PySide6.QtCore import (
     QRect, QRectF, QSaveFile, QSize, QStandardPaths, QThread, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage,
+    QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage,
     QImageReader, QImageWriter, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QWindow,
 )
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-    QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView,
+    QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView,
     QGridLayout, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox,
     QSplitter, QStyle, QSystemTrayIcon, QToolButton, QToolTip, QVBoxLayout, QWidget, QProgressDialog,
 )
@@ -392,6 +394,26 @@ def clean_prefix(text) -> str:
     그대로 두면 저장이 안 된다. ':' 은 더 나쁘다. 저장했다고 나오지만 탐색기에 안 보이는 곳에 들어간다.
     """
     return "".join("_" if c in '\\/:*?"<>|' or c < " " else c for c in str(text))
+
+
+def free_path(folder: Path, stem: str, suffix: str) -> Path:
+    """이 폴더에서 아직 안 쓰는 파일 이름. 있으면 _1, _2 … 를 붙인다."""
+    path, n = folder / f"{stem}{suffix}", 1
+    while path.exists():
+        path, n = folder / f"{stem}_{n}{suffix}", n + 1
+    return path
+
+
+def rename_file(old: str, name: str) -> "tuple[str, str]":
+    """확장자는 두고 파일 이름만 바꾼다. (새 경로, 못 바꾼 이유) 가운데 하나만 채워진다. 있는 파일은 덮어쓰지 않는다."""
+    try:
+        new = Path(old).with_name(name + Path(old).suffix)
+        if os.path.lexists(new) and not os.path.samefile(old, new):      # 대소문자만 바꾸면 같은 파일이다
+            return "", "같은 이름의 파일이 이미 있어요."
+        os.rename(old, new)
+    except (OSError, ValueError) as e:
+        return "", getattr(e, "strerror", None) or str(e)
+    return str(new), ""
 
 
 def _read_config() -> dict:
@@ -1072,15 +1094,18 @@ if IS_WINDOWS:
         "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
     }
 
+    def window_class(hwnd) -> str:
+        name = ctypes.create_unicode_buffer(256)
+        _user32.GetClassNameW(hwnd, name, 256)
+        return name.value
+
     def is_program_window(hwnd) -> bool:
         """창 캡처의 대상이 되는 창인지. 핀캡처의 창, Windows 자체의 창, 지금 화면에 없는 창은 아니다."""
         if not _user32.IsWindowVisible(hwnd) or _user32.IsIconic(hwnd):
             return False
         pid = wintypes.DWORD()
         _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        name = ctypes.create_unicode_buffer(256)
-        _user32.GetClassNameW(hwnd, name, 256)
-        if pid.value == os.getpid() or name.value in _SHELL_WINDOWS:
+        if pid.value == os.getpid() or window_class(hwnd) in _SHELL_WINDOWS:
             return False
         DWMWA_CLOAKED = 14                      # 다른 가상 데스크톱에 있거나 멈춰 있는 앱. 보이는 창으로 나온다
         cloaked = wintypes.DWORD()
@@ -4729,15 +4754,17 @@ def write_image(img: QImage, path, quality: int = -1) -> str:
 
 
 COPIES_DIR = CONFIG_DIR / "clipboard"
+DRAGGED_DIR = CONFIG_DIR / "dragged"            # 받은 프로그램이 나중에 읽기도 해서, 다시 복사해도 지우지 않는다
 
 
-def clear_copies() -> None:
-    """저장 안 된 캡처 여러 개를 파일로 복사하려고 만든 임시 PNG 를 지운다."""
-    for png in COPIES_DIR.glob("*.png"):
-        try:
-            png.unlink(missing_ok=True)
-        except OSError:
-            pass                                # 다른 프로그램이 아직 읽고 있다. 다음번에 지운다
+def clear_copies(*folders: Path) -> None:
+    """저장 안 된 캡처를 파일로 복사하거나 끌어다 놓으려고 만든 임시 PNG 를 지운다."""
+    for folder in folders or (COPIES_DIR, DRAGGED_DIR):
+        for png in folder.glob("*.png"):
+            try:
+                png.unlink(missing_ok=True)
+            except OSError:
+                pass                            # 다른 프로그램이 아직 읽고 있다. 다음번에 지운다
 
 
 def clear_copies_at_exit() -> None:
@@ -4751,6 +4778,7 @@ def clear_copies_at_exit() -> None:
 class HistoryEntry:
     """캡처 1건: 메모리 이미지 또는 저장된 파일 경로."""
     THUMB_W = 168
+    AUTO_NAME = re.compile(r".*_\d{8}_\d{6}(_\d+)?")         # 핀캡처가 붙인 이름. 시각이 따로 나오니 보여 주지 않는다
 
     def __init__(self, image: "QImage | None" = None, path: "str | None" = None,
                  when: "float | None" = None):
@@ -4758,7 +4786,7 @@ class HistoryEntry:
         self.path = path
         self.when = time.time() if when is None else when       # 순서는 이것으로 정한다
         self.ts = datetime.datetime.fromtimestamp(self.when)    # 보여 줄 시각. 서머타임이 끝날 때 한 시간 되돌아간다
-        self._thumb = None
+        self._thumb = None              # 아직 안 만들었다. 읽을 수 없는 파일이면 빈 QPixmap
         self._size = (image.width(), image.height()) if image is not None else None
 
     def full_image(self) -> "QImage | None":
@@ -4771,10 +4799,14 @@ class HistoryEntry:
                 return img
         return None
 
-    def thumbnail(self) -> "QPixmap | None":
+    def file(self) -> str:
+        """저장한 파일. 저장하지 않았거나 지금 그 파일이 없으면 빈 문자열."""
+        return self.path if self.path and os.path.isfile(self.path) else ""
+
+    def thumbnail(self) -> QPixmap:
         if self._thumb is not None:
             return self._thumb
-        pm = None
+        pm = QPixmap()
         if self._image is not None:
             img = self._image
             if img.width() > self.THUMB_W:
@@ -4798,18 +4830,25 @@ class HistoryEntry:
 
     def label(self) -> str:
         fmt = "%H:%M:%S" if self.ts.date() == datetime.date.today() else "%m/%d %H:%M"
-        t = self.ts.strftime(fmt)
-        return f"{t}\n{self._size[0]}×{self._size[1]}" if self._size else t
+        lines = [self.ts.strftime(fmt)]
+        name = Path(self.path).stem if self.path else ""
+        if name and not self.AUTO_NAME.fullmatch(name):
+            lines.insert(0, name)
+        if self._size:
+            lines.append(f"{self._size[0]}×{self._size[1]}")
+        return "\n".join(lines)
 
 
 class PreviewPane(QWidget):
     """보관함 메인 미리보기 (비율 유지, 100% 이상 확대 안 함). 그림이 없으면 대신 글을 보여 준다."""
     NO_CAPTURES = "아직 캡처가 없어요"
     FILE_GONE = "이 캡처를 열 수 없어요\n파일을 옮겼거나 지웠는지 확인해 주세요"
+    dragged = Signal()                          # 그림을 끌기 시작했다
 
     def __init__(self):
         super().__init__()
         self._pm = None
+        self._pressed = None                    # 그림을 누른 자리
         self._no_image = self.NO_CAPTURES
         self._hotkeys = []                      # 아직 캡처가 없을 때 보여 줄 (이름, 단축키)
         self.setMinimumSize(320, 240)
@@ -4863,6 +4902,30 @@ class PreviewPane(QWidget):
         p.setPen(QPen(QColor("#4A5160")))
         p.drawRect(target.adjusted(-1, -1, 0, 0))
         p.end()
+
+    def mousePressEvent(self, e):
+        left = e.button() == Qt.MouseButton.LeftButton
+        self._pressed = e.position().toPoint() if left and self._pm is not None else None
+
+    def mouseMoveEvent(self, e):
+        if self._pressed is None:
+            return
+        if (e.position().toPoint() - self._pressed).manhattanLength() > QApplication.startDragDistance():
+            self._pressed = None
+            self.dragged.emit()
+
+
+class CaptureList(QListWidget):
+    """이전 캡처 목록. 항목을 끌면 여러 개가 골라지는 대신 dragged 를 보낸다."""
+    dragged = Signal()
+    painted = Signal()
+
+    def startDrag(self, _actions):
+        self.dragged.emit()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        self.painted.emit()
 
 
 # ---------------------------------------------------------------------------
@@ -5291,6 +5354,36 @@ if IS_WINDOWS:
         finally:
             _com_method(link, 2)(link)
 
+    def _select_in_explorer(files: "list[str]") -> None:
+        shell, found = _ct.windll.shell32, []
+        last_id = _ct.WINFUNCTYPE(_ct.c_void_p, _ct.c_void_p)(("ILFindLastID", shell))
+        try:
+            for path in [os.path.dirname(files[0]), *files]:
+                item = _ct.c_void_p()
+                _check(shell.SHParseDisplayName(_ct.c_wchar_p(path), None, _ct.byref(item), 0, None))
+                found.append(item)
+            children = (_ct.c_void_p * len(files))(*map(last_id, found[1:]))
+            _check(shell.SHOpenFolderAndSelectItems(found[0], len(files), children, 0))
+        finally:
+            for item in found:
+                _ct.windll.ole32.CoTaskMemFree(item)
+
+    def show_in_folder(files: "list[str]") -> None:
+        """파일이 있는 폴더를 탐색기로 열고 그 파일들을 골라 둔다. 모두 첫 파일과 같은 폴더에 있어야 한다. 못 열면 OSError.
+
+        탐색기는 처음 보여 주는 폴더에서는 아무것도 골라 주지 않는다(explorer /select 도 그렇다). 그래서 창이 뜨고 나서
+        한 번 더 부탁한다. 이미 골라져 있으면 그대로다."""
+        _select_in_explorer(files)
+
+        def again():
+            if window_class(_user32.GetForegroundWindow()) != "CabinetWClass":
+                return                          # 그사이에 탐색기를 닫았거나 다른 창으로 갔다. 다시 열지 않는다
+            try:
+                _select_in_explorer(files)
+            except OSError as e:
+                print(f"[library] 탐색기에서 골라 두지 못함: {files}: {e}")
+        QTimer.singleShot(500, again)
+
     def set_window_taskbar_identity(hwnd: int) -> bool:
         """메인 창에 AppID + 재실행 명령/이름/아이콘을 기록 → 실행 중 창에서 고정해도 핀캡처로 고정됨."""
         try:
@@ -5366,6 +5459,9 @@ if IS_WINDOWS:
             print(f"[window] 전경 전환 실패: {e}")
             return False
 else:
+    def show_in_folder(files: "list[str]") -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(files[0])))
+
     def set_window_taskbar_identity(hwnd: int) -> bool:
         return False
 
@@ -5587,6 +5683,18 @@ class AboutDialog(ScrollDialog):
         self.bottom.addWidget(close)
 
 
+def fix_file_name(ed: QLineEdit) -> None:
+    """파일 이름에 못 쓰는 글자를 치거나 붙여 넣으면 바로 바꾸고 알려 준다."""
+    fixed = clean_prefix(ed.text())
+    if fixed == ed.text():
+        return
+    cursor = ed.cursorPosition()
+    ed.setText(fixed)
+    ed.setCursorPosition(cursor)
+    QToolTip.showText(ed.mapToGlobal(QPoint(0, ed.height())),
+                      '파일 이름에 쓸 수 없는 글자라서 _로 바꿨어요.\n\\ / : * ? " < > |', ed)
+
+
 # ---------------------------------------------------------------------------
 # 설정 창
 # ---------------------------------------------------------------------------
@@ -5624,7 +5732,7 @@ class SettingsDialog(ScrollDialog):
         f1.addRow("저장 폴더", h)
         self.ed_prefix = QLineEdit(cfg["filename_prefix"])
         self.ed_prefix.setToolTip("파일 이름 앞부분이에요. 뒤에는 날짜와 시각이 붙어요.")
-        self.ed_prefix.textEdited.connect(self._fix_prefix)
+        self.ed_prefix.textEdited.connect(lambda _text: fix_file_name(self.ed_prefix))
         f1.addRow("파일 이름", self.ed_prefix)
         self.cb_format = QComboBox()
         self.cb_format.addItems(["png", "jpg"])
@@ -5780,18 +5888,6 @@ class SettingsDialog(ScrollDialog):
         d = QFileDialog.getExistingDirectory(self, "저장할 폴더를 골라 주세요", self.ed_dir.text())
         if d:
             self.ed_dir.setText(d)
-
-    def _fix_prefix(self, text: str):
-        """파일 이름에 못 쓰는 글자를 치거나 붙여 넣으면 바로 바꾸고 알려 준다."""
-        fixed = clean_prefix(text)
-        if fixed == text:
-            return
-        ed = self.ed_prefix
-        cursor = ed.cursorPosition()
-        ed.setText(fixed)
-        ed.setCursorPosition(cursor)
-        QToolTip.showText(ed.mapToGlobal(QPoint(0, ed.height())),
-                          '파일 이름에 쓸 수 없는 글자라서 _로 바꿨어요.\n\\ / : * ? " < > |', ed)
 
     def _reset_hotkeys(self):
         for mode, ed in self.ed_hk.items():
@@ -6092,23 +6188,35 @@ class MainToolbar(QWidget):
         split.setHandleWidth(8)
         self.preview = PreviewPane()
         self.preview.setMinimumSize(320, 160)
-        self.listw = QListWidget()
+        self.listw = CaptureList()
         self.listw.setViewMode(QListView.ViewMode.IconMode)
         self.listw.setResizeMode(QListView.ResizeMode.Adjust)
         self.listw.setMovement(QListView.Movement.Static)
+        self.listw.setDragEnabled(True)      # Static 이 끌기를 꺼 둔다
         self.listw.setIconSize(QSize(HistoryEntry.THUMB_W, 112))
         self.listw.setGridSize(QSize(HistoryEntry.THUMB_W + 32, 176))
-        self.listw.setWordWrap(True)
         list_w = HistoryEntry.THUMB_W + 48   # 한 줄. 창을 늘려도 미리보기가 넓어진다
         self.listw.setMinimumWidth(list_w)
         self.listw.setMaximumWidth(list_w)
         self.listw.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.listw.setToolTip("클릭하면 크게 봐요. Ctrl이나 Shift를 누른 채 클릭하거나 드래그하면 여러 개를 골라요. "
-                              "Ctrl+A는 전체, Ctrl+C는 복사, Delete는 목록에서 제거예요. "
+        self.listw.setToolTip("클릭하면 크게 봐요. Ctrl이나 Shift를 누른 채 클릭하면 여러 개를 골라요. "
+                              "다른 프로그램으로 끌어다 놓을 수 있고, 우클릭하면 할 수 있는 일이 나와요. "
+                              "Ctrl+A는 전체, Ctrl+C는 복사, F2는 이름 바꾸기, Delete는 목록에서 제거예요. "
                               "목록에서 빼도 파일은 지워지지 않아요.")
         self.listw.currentRowChanged.connect(self._on_row_changed)
         self.listw.itemSelectionChanged.connect(self._refresh_info)
+        self.listw.dragged.connect(lambda: self._drag(self._selected_entries()))
+        self.preview.dragged.connect(lambda: self._drag([self._current_entry()]))
+        for pane, popup in ((self.listw, self._popup_list_menu), (self.preview, self._popup_preview_menu)):
+            pane.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            pane.customContextMenuRequested.connect(popup)
+        self._unread = QPixmap(HistoryEntry.THUMB_W, HistoryEntry.THUMB_W * 9 // 16)     # 읽기 전의 빈칸
+        self._unread.fill(QColor("#E3E7EE"))
+        self._thumbnails = QTimer(self, singleShot=True, interval=0)
+        self._thumbnails.timeout.connect(self._read_next_thumbnail)
+        self.listw.painted.connect(self._thumbnails.start)
         for seq, slot in ((QKeySequence.StandardKey.Copy, self._copy_selected),
+                          (QKeySequence(Qt.Key.Key_F2), self._rename_selected),
                           (QKeySequence(Qt.Key.Key_Delete), self._remove_selected),
                           (QKeySequence.StandardKey.SelectAll, self.listw.selectAll)):
             sc = QShortcut(seq, self)
@@ -6942,11 +7050,7 @@ class MainToolbar(QWidget):
         ext = self.cfg["file_format"].lower()
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         base = f"{self.cfg['filename_prefix']}_{ts}"
-        path = d / f"{base}.{ext}"
-        n = 1
-        while path.exists():
-            path = d / f"{base}_{n}.{ext}"
-            n += 1
+        path = free_path(d, base, f".{ext}")
         if ext in ("jpg", "jpeg"):
             failed = write_image(img.convertToFormat(QImage.Format.Format_RGB32), path, int(self.cfg["jpg_quality"]))
         else:
@@ -7070,12 +7174,34 @@ class MainToolbar(QWidget):
         self._on_row_changed(row)
 
     def _make_item(self, e: HistoryEntry) -> QListWidgetItem:
-        thumb = e.thumbnail()
-        icon = QIcon(thumb) if thumb is not None else make_app_icon()
-        item = QListWidgetItem(icon, e.label())
-        item.setToolTip(e.path or "저장하지 않은 캡처 (메모리)")
+        """파일로만 있는 캡처는 빈칸으로 두고, 보일 때 읽는다(_read_next_thumbnail). 60개를 다 읽으면 켜는 데 몇 초가 걸린다."""
+        item = QListWidgetItem()
         item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+        if e._image is not None:
+            e.thumbnail()
+        self._update_item(item, e)
         return item
+
+    def _update_item(self, item: QListWidgetItem, e: HistoryEntry):
+        thumb = self._unread if e._thumb is None else e._thumb
+        item.setIcon(make_app_icon() if thumb.isNull() else QIcon(thumb))
+        item.setText(e.label())
+        item.setToolTip(e.path or "저장하지 않은 캡처 (메모리)")
+
+    def _refresh_item(self, e: HistoryEntry):
+        """목록에 있는 캡처의 그림이나 이름이 바뀌었을 때."""
+        self._update_item(self.listw.item(self.history.index(e)), e)
+        self.listw.doItemsLayout()              # 크기가 달라져도 칸 가운데에 오게
+
+    def _read_next_thumbnail(self):
+        """지금 보이는 캡처 가운데 아직 안 읽은 것 하나를 읽는다. 그러면 목록이 다시 그려져서 다음 것 차례가 된다."""
+        area = self.listw.viewport().rect()
+        for row, e in enumerate(self.history):
+            item = self.listw.item(row)
+            if e._thumb is None and item is not None and self.listw.visualItemRect(item).intersects(area):
+                e.thumbnail()
+                self._refresh_item(e)
+                return
 
     def _current_entry(self) -> "HistoryEntry | None":
         row = self.listw.currentRow()
@@ -7135,37 +7261,66 @@ class MainToolbar(QWidget):
             if img is not None:
                 QApplication.clipboard().setImage(img)
             return
-        # 여러 개: 파일 묶음으로 복사 (탐색기·메신저·메일에 붙여넣기 가능).
-        # 저장 안 된 캡처는 COPIES_DIR 에 임시 저장해 포함. 이미지만 받는 앱을 위해 첫 장도 같이 실음.
-        clear_copies()
-        try:
-            COPIES_DIR.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass                                # 아래에서 저장이 안 되고, 몇 개를 못 했는지 알린다
-        urls, first_img, failed = [], None, 0
-        for i, e in enumerate(entries):
-            p = Path(e.path) if e.path else None
-            if p is None or not p.exists():
-                img = e.full_image()
-                p = COPIES_DIR / f"캡처_{e.ts:%Y%m%d_%H%M%S}_{i}.png"
-                if img is None or write_image(img, p):
-                    failed += 1
-                    continue
-            if first_img is None:
-                first_img = e.full_image()
-            urls.append(QUrl.fromLocalFile(str(p)))
+        # 여러 개: 파일 묶음으로 복사 (탐색기·메신저·메일에 붙여넣기 가능). 이미지만 받는 앱을 위해 첫 장도 같이 실음.
+        clear_copies(COPIES_DIR)
+        files = self._as_files(entries, COPIES_DIR)
+        failed = len(entries) - len(files)
         if failed:
             self._show_notice(f"{len(entries)}개 가운데 {failed}개는 복사하지 못했어요.")
-        if not urls:
+        if not files:
             return
         md = QMimeData()
-        md.setUrls(urls)
-        if first_img is not None:
-            md.setImageData(first_img)
+        md.setUrls([QUrl.fromLocalFile(f) for f in files])
+        first = next((img for img in map(QImage, files) if not img.isNull()), None)
+        if first is not None:
+            md.setImageData(first)
         QApplication.clipboard().setMimeData(md)
         if not failed and self._tray is not None and self.cfg["notify"]:
-            self._tray.showMessage("복사 완료", f"{len(urls)}개를 클립보드에 복사했어요.",
+            self._tray.showMessage("복사 완료", f"{len(files)}개를 클립보드에 복사했어요.",
                                    QSystemTrayIcon.MessageIcon.Information, 1800)
+
+    @staticmethod
+    def _as_files(entries: "list[HistoryEntry]", folder: Path) -> "list[str]":
+        """캡처마다 파일 하나. 저장하지 않은 캡처는 folder 에 PNG 로 써서 준다. 쓰지 못한 것은 뺀다."""
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass                                # 아래에서 쓰지 못한다
+        files = []
+        for e in entries:
+            file = e.file()
+            img = None if file else e.full_image()
+            if img is not None:
+                file = str(free_path(folder, f"캡처_{e.ts:%Y%m%d_%H%M%S}", ".png"))
+                if write_image(img, file):
+                    continue
+            if file:
+                files.append(file)
+        return files
+
+    def _drag(self, entries: "list[HistoryEntry]"):
+        """캡처를 다른 프로그램에 파일로 끌어다 놓는다. 복사만 하게 해서, 탐색기에 놓아도 원래 파일은 그대로 있다."""
+        files = self._as_files(entries, DRAGGED_DIR)
+        if len(files) < len(entries):
+            self._show_notice(f"{len(entries)}개 가운데 {len(entries) - len(files)}개는 파일로 만들지 못했어요.")
+        if not files:
+            return
+        md = QMimeData()
+        md.setUrls([QUrl.fromLocalFile(f) for f in files])
+        drag = QDrag(self)
+        drag.setMimeData(md)
+        pm = QPixmap(96, 96)                    # 커서에 붙는 그림
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        self.listw.currentItem().icon().paint(p, pm.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        if len(files) > 1:                      # 몇 개를 놓는지
+            badge = QRect(56, 0, 40, 20)
+            p.fillRect(badge, QColor(ACCENT))
+            p.setPen(QColor("white"))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, f"{len(files)}개")
+        p.end()
+        drag.setPixmap(pm)
+        drag.exec(Qt.DropAction.CopyAction)
 
     def _save_selected_as(self):
         entries = self._selected_entries()
@@ -7194,11 +7349,7 @@ class MainToolbar(QWidget):
             src = Path(e.path) if e.path and Path(e.path).exists() else None
             base = src.stem if src else f"캡처_{e.ts:%Y%m%d_%H%M%S}"
             ext = src.suffix if src else ".png"
-            out = Path(d) / f"{base}{ext}"
-            n = 1
-            while out.exists():
-                out = Path(d) / f"{base}_{n}{ext}"
-                n += 1
+            out = free_path(Path(d), base, ext)
             try:
                 if src:
                     shutil.copy2(src, out)
@@ -7239,7 +7390,10 @@ class MainToolbar(QWidget):
 
     def _remove_selected(self):
         """선택된 항목을 모두 목록에서 제거 (파일은 지우지 않음)."""
-        rows = self._selected_rows()
+        self._take_off_list(self._selected_entries())
+
+    def _take_off_list(self, entries: "list[HistoryEntry]"):
+        rows = [row for row, e in enumerate(self.history) if e in entries]
         if not rows:
             return
         self.listw.blockSignals(True)
@@ -7248,6 +7402,119 @@ class MainToolbar(QWidget):
             self.listw.takeItem(row)
         self.listw.blockSignals(False)
         self._select_only(min(rows[0], self.listw.count() - 1))
+
+    # ---------- 보관함 우클릭 메뉴 ----------
+    def build_library_menu(self) -> "tuple[QMenu, dict]":
+        """고른 캡처로 할 수 있는 일(메뉴 항목 → 할 일). 저장하지 않은 캡처만 골랐으면 파일로 하는 일은 꺼 둔다."""
+        entries = self._selected_entries()
+        files = sum(bool(e.file()) for e in entries)
+        m, todo = QMenu(self), {}
+
+        def add(text, slot, on=True):
+            act = m.addAction(text)
+            act.setEnabled(on)
+            todo[act] = slot
+        add("클립보드에 복사\tCtrl+C", self._copy_selected)
+        add("다른 이름으로 저장…", self._save_selected_as)
+        add("화면에 고정", self._pin_selected)
+        m.addSeparator()
+        add("탐색기에서 보기", self._show_selected_in_folder, files > 0)
+        add("이름 바꾸기…\tF2", self._rename_selected, files == len(entries) == 1)
+        m.addSeparator()
+        add("목록에서 제거\tDelete", self._remove_selected)
+        add("파일을 휴지통으로 보내기", self._trash_selected, files > 0)
+        return m, todo
+
+    def _popup_list_menu(self, pos):
+        if self.listw.itemAt(pos) is not None:              # 우클릭한 캡처는 Qt 가 이미 골라 두었다
+            self._popup_library_menu(self.listw.viewport().mapToGlobal(pos))
+
+    def _popup_preview_menu(self, pos):
+        """크게 보이는 캡처의 우클릭. 여러 개를 골라 두었어도 그 하나에만 적용한다."""
+        row = self.listw.currentRow()
+        if row < 0:
+            return
+        if self._selected_rows() != [row]:
+            self._select_only(row)
+        self._popup_library_menu(self.preview.mapToGlobal(pos))
+
+    def _popup_library_menu(self, at: QPoint):
+        entries = self._selected_entries()
+        menu, todo = self.build_library_menu()
+        slot = todo.get(menu.exec(at))
+        if slot is not None and self._selected_entries() == entries:     # 메뉴가 열린 동안 새로 찍은 캡처에는 하지 않는다
+            slot()
+        menu.deleteLater()
+
+    def _show_selected_in_folder(self):
+        files = [os.path.abspath(e.file()) for e in self._selected_entries() if e.file()]
+        if not files:
+            self._show_notice("파일을 찾지 못했어요. 옮겼거나 지웠는지 확인해 주세요.")
+            return
+        try:
+            show_in_folder(files)
+        except OSError as e:
+            print(f"[library] 탐색기를 열지 못함: {files}: {e}")
+            self._show_notice(f"탐색기를 열지 못했어요.\n{e.strerror or e}", msec=6000)
+
+    def _rename_selected(self):
+        """파일 이름을 바꾼다. 묻는 동안 새 캡처가 들어와 순서가 바뀔 수 있어서 줄 번호가 아니라 캡처를 기억한다."""
+        entries = self._selected_entries()
+        if len(entries) != 1 or not entries[0].file():
+            if entries:
+                self._show_notice("파일로 저장한 캡처를 하나만 고르면 이름을 바꿀 수 있어요.")
+            return
+        e, = entries
+        old, suffix = os.path.splitext(os.path.basename(e.path))
+        name = old
+        while True:
+            name = self._ask_name(name).removesuffix(suffix).strip()        # 확장자까지 적어도 된다
+            if not name or name == old:
+                return
+            path, failed = rename_file(e.path, name)
+            if path:
+                break
+            QMessageBox.warning(self, "이름 바꾸기", f"이름을 바꾸지 못했어요.\n{failed}")
+        e.path = path
+        if e in self.history:
+            self._refresh_item(e)
+        self._refresh_info()
+
+    def _ask_name(self, name: str) -> str:
+        """확장자를 뺀 새 이름을 묻는다. 그만두면 빈 문자열."""
+        dlg = QInputDialog(self)
+        dlg.setWindowTitle("이름 바꾸기")
+        dlg.setLabelText("새 이름")
+        dlg.setTextValue(name)
+        dlg.setOkButtonText("바꾸기")
+        dlg.setCancelButtonText("취소")
+        dlg.resize(400, dlg.sizeHint().height())
+        ed = dlg.findChild(QLineEdit)
+        ed.textEdited.connect(lambda _text: fix_file_name(ed))
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted
+        dlg.deleteLater()
+        return dlg.textValue().strip() if accepted else ""
+
+    def _trash_selected(self):
+        """고른 캡처의 파일을 휴지통으로 보내고 목록에서도 뺀다. 저장하지 않은 캡처는 그대로 둔다.
+
+        휴지통이 없는 곳(네트워크 드라이브 등)의 파일은 지워지지 않고 실패한다. Qt 가 그렇게 한다."""
+        sent, failed, reason = [], 0, ""
+        for e in self._selected_entries():
+            if not e.file():
+                continue
+            file = QFile(e.path)
+            if file.moveToTrash():
+                sent.append(e)
+            else:
+                failed, reason = failed + 1, file.errorString()
+                print(f"[library] 휴지통으로 보내지 못함: {e.path}: {reason}")
+        self._take_off_list(sent)
+        text = f"{len(sent)}개를 휴지통으로 보냈어요. Windows 휴지통에서 되살릴 수 있어요." if sent else ""
+        if failed:
+            self._show_notice(f"{text}\n{failed}개는 휴지통으로 보내지 못해서 그대로 있어요.\n{reason}".strip(), msec=6000)
+        elif sent:
+            self._show_toast(text)
 
     # ---------- 설정 ----------
     def open_settings(self):

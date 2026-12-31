@@ -10,6 +10,7 @@ line on stdin and answers each with one JSON line:
   press KEY...        hold the keys in order, the last one long enough to repeat, then let go
                       -> what this program got: {"hotkeys": count, "keys": [...], "menu": opened by Alt alone}
   tap COUNT KEY...    the same, but press and let go of the last key COUNT times, as fast as Windows takes it
+  dropped             the files that were dropped on the plain window: a list for each time
 Created: 2026-12-30 by Claude Code
 """
 import ctypes
@@ -23,8 +24,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pincapture as pc                                              # noqa: E402  (its Win32 declarations)
 
-user32 = ctypes.WinDLL("user32")
-hotkeys, keys, menus = [], [], []
+user32, shell32 = ctypes.WinDLL("user32"), ctypes.WinDLL("shell32")
+shell32.DragAcceptFiles.argtypes = [ctypes.c_void_p, ctypes.c_int]
+shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_uint]
+shell32.DragFinish.argtypes = [ctypes.c_void_p]
+hotkeys, keys, menus, drops = [], [], [], []
 
 
 @pc._WNDPROC
@@ -33,6 +37,14 @@ def on_message(hwnd, msg, wparam, lparam):
         keys.append(wparam)
     elif msg == 0x0112:                                              # WM_SYSCOMMAND
         menus.append(wparam)
+        return 0
+    elif msg == 0x0233:                                              # WM_DROPFILES
+        name, files = ctypes.create_unicode_buffer(1024), []
+        for number in range(shell32.DragQueryFileW(wparam, 0xFFFFFFFF, None, 0)):
+            shell32.DragQueryFileW(wparam, number, name, 1024)
+            files.append(name.value)
+        shell32.DragFinish(wparam)
+        drops.append(files)
         return 0
     return pc._hotkey_api.DefWindowProcW(hwnd, msg, wparam, lparam)
 
@@ -93,13 +105,14 @@ def create_window(name, style, *place):
 
 
 window = create_window("PinCaptureTestOtherProgram", 0x90000000, 100, 100, 300, 200)     # WS_POPUP | WS_VISIBLE
+shell32.DragAcceptFiles(window, True)
 tray = create_window("TopLevelWindowForOverflowXamlIsland", 0x80000000, 500, 100, 240, 120)
 holder = pc._HotkeyWindow(hotkeys.append)
 commands = {"front": lambda: front(window, 200, 200), "tray": lambda: front(tray, 600, 150),
             "minimize": lambda: put_away(user32.ShowWindow, 7),      # SW_SHOWMINNOACTIVE
             "hide": lambda: put_away(user32.SetWindowPos, None, 0, 0, 0, 0, 0x97),     # SWP_HIDEWINDOW, all else stays
             "cloak": lambda: put_away(ctypes.windll.dwmapi.DwmSetWindowAttribute, 13, ctypes.byref(ctypes.c_int(1)), 4),
-            "press": press, "tap": lambda taps, *vks: press(*vks, taps=taps),
+            "press": press, "tap": lambda taps, *vks: press(*vks, taps=taps), "dropped": lambda: drops,
             "register": lambda mods, vk: holder.register(mods * 256 + vk, mods, vk)}
 
 lines = queue.Queue()

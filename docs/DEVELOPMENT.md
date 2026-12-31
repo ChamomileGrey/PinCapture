@@ -60,6 +60,7 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 | `~/.pincapture/config.bad.json` | 읽을 수 없던 설정 파일을 그대로 베껴 둔 것. 있던 것은 덮어써요 |
 | `~/.pincapture/pincapture.log` | 실행 기록. 시작할 때 512 KB를 넘었으면 `pincapture.log.old`로 바꿔요. `PINCAP_NO_LOG=1`이면 기록하지 않아요 |
 | `~/.pincapture/clipboard/` | 저장 안 된 캡처를 여러 개 한꺼번에 복사할 때 만드는 임시 PNG. 다음 다중 복사 때, 앱이 끝날 때, 켜질 때 비워요 |
+| `~/.pincapture/dragged/` | 저장 안 된 캡처를 다른 프로그램으로 끌어다 놓을 때 만드는 임시 PNG. 앱이 끝날 때와 켜질 때 비워요 |
 | `~/.pincapture/pincapture.ico` | 소스 실행판 바로가기와 작업 표시줄용 아이콘(처음 한 번만 만들어요). EXE는 EXE에 들어 있는 아이콘을 써요 |
 | 저장 폴더(기본 `사진\PinCapture`) | 캡처 이미지. 사진 폴더가 OneDrive로 옮겨진 PC에서는 그 안이에요. 기본값은 Windows Known Folder API의 사진 폴더라서 `USERPROFILE`을 바꿔도 따라가지 않아요. 홈을 격리해 실행할 때는 `config.json`에 `save_dir`도 따로 지정해요(`tests/_isolation.py`) |
 
@@ -107,6 +108,7 @@ Get-Content "$env:USERPROFILE\.pincapture\pincapture.log" -Tail 60 -Encoding UTF
 | `[taskbar]` | 작업 표시줄 식별 정보·바로가기 AppID 기록 실패 |
 | `[config]`, `[save]` | 설정 읽기·쓰기 실패, 쓸 수 없는 설정값, 일괄 저장 실패 |
 | `[history]` | 저장 폴더의 기존 캡처 스캔 실패(보관함이 비어 보일 때), 읽을 수 없어 뺀 파일 |
+| `[library]` | 탐색기를 열지 못함, 탐색기에서 골라 두지 못함, 휴지통으로 보내지 못한 파일 |
 | `[quit]`, `[restart]`, `[args]`, `[mutex]` | `--quit` 결과, 재시작 실패, 무시한 인수, 뮤텍스 생성 실패 |
 
 ### 캡처가 검게 나와요
