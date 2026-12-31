@@ -59,7 +59,7 @@ PC에 Python이 여러 개 있으면(python.org 3.13·3.12, Microsoft Store판, 
 |---|---|
 | `~/.pincapture/config.json` | 설정. 시작할 때 읽은 직후 다시 저장하고, 설정 창에서 확인을 누를 때, `×`로 창을 트레이로 숨길 때, 종료·다시 시작할 때도 저장해요(Esc로 숨길 때는 저장하지 않아요). 키 목록은 `docs/ARCHITECTURE.md` 2절에 있어요 |
 | `~/.pincapture/pincapture.log` | 실행 기록. 시작할 때 512 KB를 넘었으면 `pincapture.log.old`로 바꿔요. `PINCAP_NO_LOG=1`이면 기록하지 않아요 |
-| `~/.pincapture/clipboard/` | 여러 캡처를 한꺼번에 복사할 때 만드는 임시 PNG. 다음 다중 복사 때 비우고, 종료해도 남아 있어요 |
+| `~/.pincapture/clipboard/` | 저장 안 된 캡처를 여러 개 한꺼번에 복사할 때 만드는 임시 PNG. 다음 다중 복사 때, 앱이 끝날 때, 켜질 때 비워요 |
 | `~/.pincapture/pincapture.ico` | 소스 실행판 바로가기와 작업 표시줄용 아이콘(처음 한 번만 만들어요). EXE는 EXE에 들어 있는 아이콘을 써요 |
 | 저장 폴더(기본 `사진\PinCapture`) | 캡처 이미지. 사진 폴더가 OneDrive로 옮겨진 PC에서는 그 안이에요. 기본값은 Windows Known Folder API의 사진 폴더라서 `USERPROFILE`을 바꿔도 따라가지 않아요. 홈을 격리해 실행할 때는 `config.json`에 `save_dir`도 따로 지정해요(`tests/_isolation.py`) |
 
@@ -146,6 +146,6 @@ Windows는 최근 입력을 받지 않은 프로세스가 창을 앞으로 가�
 - 앱은 DPI 인식 모드를 따로 설정하지 않아요. Qt 6 기본값(모니터별 DPI 인식)을 그대로 써요.
 - 화면 캡처는 `grab_screen_raw`가 `screen.grabWindow(0)`으로 **물리 픽셀** 이미지를 받고 DPR을 1로 맞춰요.
 - 영역 선택은 모니터마다 오버레이를 하나씩 띄워요. 그래서 모니터를 가로지르는 선택은 안 돼요. 위젯 좌표(논리)는 `_to_phys`가 `정지 화면 폭 / 위젯 폭` 비율로 물리 픽셀로 바꿔요. 저장되는 이미지와 크기 표시(`W × H px`)는 물리 픽셀 기준이에요.
-- 창 캡처는 `PrintWindow(PW_RENDERFULLCONTENT)`로 찍고, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`로 그림자 테두리를 잘라내요(물리 좌표). 실패하면 마우스가 있는 모니터의 화면 캡처에서 창 영역을 잘라내요. 창이 다른 모니터에 있거나 배율이 다른 보조 모니터에 있으면 잘못 잘리거나 모니터 전체가 찍힐 수 있어요(`docs/ROADMAP.md` FIX-05).
+- 창 캡처는 `PrintWindow(PW_RENDERFULLCONTENT)`로 찍고, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`로 그림자 테두리를 잘라내요(물리 좌표). 실패하면 창이 있는 모니터의 화면 캡처에서 창 영역을 잘라내요(`crop_from_screen`). 두 모니터에 걸친 창은 더 많이 보이는 쪽만 찍혀요.
 - 핀은 마우스가 있는 모니터의 배율로 나눈 논리 크기로 띄워서, 원래 화면과 같은 크기로 보여요. 배율이 다른 모니터로 옮겨도 크기를 다시 계산하지 않아요.
 - `--selftest`는 200% 배율 좌표 변환을 검사해 `dpi_mapping_ok`나 `dpi_mapping_FAIL`을 출력해요(실패해도 종료 코드는 0이니 출력을 확인해요). 실제 125%·150%·배율이 섞인 다중 모니터는 손으로 시험해요(`docs/RELEASE.md` 4장).

@@ -69,6 +69,28 @@ def test_multi_select_actions(pc, toolbar, tmp_path, monkeypatch):
     assert toolbar._selected_rows() == [0]
 
 
+def test_quitting_leaves_only_a_picture_on_the_clipboard(pc, toolbar, tmp_path, monkeypatch):
+    """The files are deleted then, so nothing may point to them any more."""
+    _setup(pc, toolbar, tmp_path)
+    pc.COPIES_DIR.mkdir(parents=True, exist_ok=True)
+    earlier = pc.COPIES_DIR / "earlier.png"
+    earlier.touch()
+    toolbar.listw.selectAll()
+    toolbar._copy_selected()
+    clip = QApplication.clipboard()
+    assert len(clip.mimeData().urls()) == 4                          # three are saved, one is not
+    copy, = pc.COPIES_DIR.iterdir()
+    assert copy != earlier and str(copy.name) in [u.fileName() for u in clip.mimeData().urls()]
+
+    pc.clear_copies_at_exit()                                        # another program has copied something since
+    assert len(clip.mimeData().urls()) == 4 and not copy.exists()
+
+    monkeypatch.setattr(type(clip), "ownsClipboard", lambda _clip: True)     # never true on the offscreen platform
+    pc.clear_copies_at_exit()
+    assert clip.mimeData().urls() == []
+    assert clip.image().size().toTuple() == (400, 240)
+
+
 def test_saved_captures_do_not_stay_in_memory(toolbar):
     """One 4K screen takes 33 MB, and the library holds up to 150 captures."""
     for color in ("red", "green", "blue"):

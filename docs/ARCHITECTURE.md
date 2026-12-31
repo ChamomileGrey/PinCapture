@@ -18,7 +18,7 @@
 | 1. 부트스트랩 | `launch_argv`, `app_dir`, `_setup_logging`, `_excepthook`, `_handle_missing_deps`, `_singleton_name` | import 되는 순간 로그·예외 처리 설치, PySide6 없으면 다른 Python 으로 재실행 |
 | 2. 설정 | `DEFAULTS`, `load_config`, `save_config` | `~/.pincapture/config.json` |
 | 3. 아이콘 | `make_icon`, `make_app_icon` | 이미지 파일 없이 `QPainter` 로 그림 |
-| 4. 캡처 백엔드 | `grab_screen_raw`, `is_pure_black`, `is_mostly_black`, `screens_capture_blocked`, `capture_active_window` | 화면/창 픽셀 얻기, 캡처 차단 감지 |
+| 4. 캡처 백엔드 | `grab_screen_raw`, `is_pure_black`, `is_mostly_black`, `screens_capture_blocked`, `crop_from_screen`, `capture_active_window` | 화면/창 픽셀 얻기, 캡처 차단 감지 |
 | 5. 영역 선택 | `SelectionOverlay`, `RegionCaptureSession` | 모니터마다 정지 화면 오버레이 |
 | 6. 핀 창 | `PinWindow`, `recognize_image`, `RecentPinStore` | 항상 위 이미지, OCR, 투명도·클릭 통과, 최근 핀 |
 | 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
@@ -130,15 +130,18 @@ flowchart LR
 
 순검정 판정 근거: 실제 화면은 작업 표시줄·글자·커서 때문에 모든 픽셀이 `#000000` 일 수 없다. 보안 프로그램의 "화면 캡처 방지"(예: Teruten WebCube 의 `T_Prevent64.dll` 주입)가 켜지면 GDI 캡처가 통째로 검게 나온다. 핀캡처는 **감지하고 설명만** 한다 (우회 금지, 20절).
 
+`crop_from_screen(area)`: 물리 픽셀로 준 영역을, 그 영역이 가장 많이 걸친 모니터에서 잘라낸다. 어느 모니터에도 없으면 `None`. Qt 는 Windows 에서 모니터의 크기만 배율로 나누고 왼쪽 위 좌표는 물리 픽셀 그대로 둔다.
+
 Windows 전용 창 캡처 (`if IS_WINDOWS:` 블록, `ctypes` 로 user32/gdi32/dwmapi 호출):
 
 | 이름 | 내용 |
 |---|---|
 | `_BITMAPINFOHEADER`, `_BITMAPINFO` | DIB 구조체 |
-| `_foreground_hwnd(exclude)` | `GetForegroundWindow`. 그게 핀캡처 자신의 창이면 커서 아래 창(`WindowFromPoint` → `GetAncestor(GA_ROOT)`) |
+| `is_program_window(hwnd)` | 창 캡처의 대상이 되는 창인지. 핀캡처 프로세스의 창(Qt 가 트레이 메뉴용으로 쓰는 숨은 창 포함), Windows 자체의 창(`_SHELL_WINDOWS`: 작업 표시줄, 숨겨진 아이콘, 바탕 화면, 시작 메뉴 등), 보이지 않거나 최소화됐거나 가려 둔(cloaked: 다른 가상 데스크톱 등) 창은 아니다 |
+| `_window_under_cursor()` | 커서 아래 창 (`WindowFromPoint` → `GetAncestor(GA_ROOT)`) |
 | `_window_rects(hwnd)` | (보이는 프레임 `DWMWA_EXTENDED_FRAME_BOUNDS`, `GetWindowRect`) 물리 픽셀 |
 | `_print_window(hwnd)` | 32bpp top-down DIB 에 `PrintWindow(PW_RENDERFULLCONTENT)` → 그림자·투명 테두리를 잘라낸 `QImage`. 가려진 창도 찍힘 |
-| `capture_active_window(exclude_hwnds, fallback_hwnd)` | 대상 창 결정(없으면 `fallback_hwnd` = 직전 외부 창) → `_print_window` → 실패 시 화면 캡처에서 창 영역을 잘라냄 |
+| `capture_active_window(last_hwnd)` | 앞에 있는 창 → 직전에 쓰던 창(`last_hwnd`) → 커서 아래 창 순서로 `is_program_window` 인 첫 창을 고른다 → `_print_window` → 실패 시 `crop_from_screen`. 찍을 창이 없으면 `None` |
 
 Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 전체를 돌려준다 (시험용).
 
@@ -275,7 +278,7 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 4. `_scan_existing_files()`: 저장 폴더의 최신 60개를 `path` 만 가진 `HistoryEntry` 로.
 5. 창 크기 복원 → `_build_ui()` → 트레이가 있으면 `_build_tray()`.
 6. `HotkeyManager` 생성·`restart(cfg["hotkeys"])` → `_update_tooltips()`.
-7. Windows: 400 ms 타이머 `_track_foreground` (창 캡처용으로 직전 외부 창 `_last_ext_hwnd` 기억).
+7. Windows: 400 ms 타이머 `_track_foreground` (창 캡처용으로 직전에 쓰던 프로그램 창 `_last_ext_hwnd` 기억).
 8. 위치 복원 + `_clamp_to_screen()` → `populate()`.
 
 ### 12.2 UI (`_build_ui`)
@@ -316,7 +319,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 |---|---|---|---|---|---|---|
 | `region` | `_run_region(pin=False)` | 30 ms, 창을 숨겼으면 220 ms | `RegionCaptureSession` | 모든 모니터 정지 화면이 순검정 | 선택 영역 좌상단 | `autosave` |
 | `pin` | `_run_region(pin=True)` | 같음 | 같음 | 같음 | 같음 | `pin_autosave` |
-| `window` | `_run_window()` | 최소 150 ms | `capture_active_window(_own_hwnds(), _last_ext_hwnd)` | 결과가 순검정 **이고** 모든 모니터도 순검정 (정말 검은 창은 그대로 캡처) | 없음 → 모니터 가운데 | `autosave` |
+| `window` | `_run_window()` | 최소 150 ms | `capture_active_window(_last_ext_hwnd)`. 찍을 창이 없으면 안내(`_show_notice`) | 결과가 순검정 **이고** 모든 모니터도 순검정 (정말 검은 창은 그대로 캡처) | 없음 → 모니터 가운데 | `autosave` |
 | `full` | `_run_full()` | 30/220 ms | `grab_screen_raw(screen_under_cursor())` | 이 모니터가 순검정일 때만 전체 확인 | 모니터 좌상단 | `autosave` |
 
 `_hide_for_capture()`: 떠 있는 안내(`PinToast`, 핀의 것도)를 닫고, `hide_during_capture` 면 메인 창을 숨기고 지연을 돌려준다(창을 숨겼으면 220 ms, 안내만 닫았으면 60 ms, 아니면 30 ms). 이 창을 막는 창(설정 등)이 열려 있으면 숨기지 않는다 — 다시 보일 때 그 창 앞으로 나와 가린다.
@@ -333,7 +336,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 
 `_capture_blocked()`: 로그 기록, 트레이 경고 알림, 비모달·항상-위 `QMessageBox` (`_blocked_box`, 한 번 만들어 재사용)로 원인과 해결 순서(문서 뷰어 닫기 → 그 사이트 브라우저 창 닫기 → 재부팅·제거) 안내. "다시 시작" 버튼은 일부러 없음 — 주입기가 도는 동안 핀캡처를 다시 켜도 수 초 안에 다시 주입된다 (2026-10-26 실사례).
 
-그 밖: `_own_hwnds()` (자기 창 HWND 집합), `_save_image(img)` (폴더 생성, 같은 이름이면 `_1`, `_2`…, JPG 는 RGB32 로 변환. `(경로, 못 저장한 이유)` 가운데 하나만 채워 돌려줌), `_make_pin(img, gpos)` (`gpos` 가 없으면 모니터 가운데), `_notify(path)`.
+그 밖: `_save_image(img)` (폴더 생성, 같은 이름이면 `_1`, `_2`…, JPG 는 RGB32 로 변환. `(경로, 못 저장한 이유)` 가운데 하나만 채워 돌려줌), `_make_pin(img, gpos)` (`gpos` 가 없으면 모니터 가운데), `_notify(path)`.
 
 ### 12.6 보관함과 다중 선택
 
@@ -347,7 +350,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_select_only(row)` | 그 행만 선택하고 현재 항목으로 (다중 선택 모드에서 `setCurrentRow` 가 기존 선택을 안 지우는 문제 대응) |
 | `_current_entry()` / `_selected_rows()` / `_selected_entries()` | 현재 항목 / 선택 행(없으면 현재 행) / 선택 항목 |
 | `_on_row_changed(row)` / `_refresh_info()` | 미리보기 갱신 / 아래 정보 줄·제거 버튼 개수 |
-| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `~/.pincapture/clipboard/` 에 임시 PNG (매번 비우고 다시 씀). 복사하지 못한 것이 있으면 몇 개인지 알린다 |
+| `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `COPIES_DIR`(`~/.pincapture/clipboard/`) 에 임시 PNG. `clear_copies()` 가 복사할 때마다, 앱이 켜질 때와 끝날 때(`clear_copies_at_exit`) 비운다. 복사하지 못한 것이 있으면 몇 개인지 알린다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |
 | `_pin_selected()` | 모두 핀, 32px 씩 계단식 배치 |
 | `_open_folder()` | 저장 폴더 열기 (없으면 생성) |
@@ -395,9 +398,10 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 7. 단일 인스턴스 확인: `SINGLETON_NAME` 에 300 ms 안에 연결되면 `show`/`tray` 를 보내고 종료 코드 0 (`show` 전에는 `AllowSetForegroundWindow(ASFW_ANY)`).
 8. 아니면 `removeServer`(비정상 종료 잔여물) → `QLocalServer` + `UserAccessOption` → `listen`.
 9. Windows: `CreateMutexW(APP_MUTEX_NAME)` 를 `_APP_MUTEX` 에 보관 (프로세스가 끝나면 OS 가 해제).
-10. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 `announce_hotkey_failures()`.
-11. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
-12. `PINCAP_TEST_RESTART` 면 1.5초 뒤 `restart_app` → `app.exec()`.
+10. `clear_copies()`, `aboutToQuit` → `clear_copies_at_exit` (12.6절의 임시 PNG). 단일 인스턴스 확인보다 앞에 두면 실행 중인 앱이 클립보드에 올려 둔 파일을 지운다.
+11. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 `announce_hotkey_failures()`.
+12. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
+13. `PINCAP_TEST_RESTART` 면 1.5초 뒤 `restart_app` → `app.exec()`.
 
 ---
 
@@ -559,9 +563,8 @@ sequenceDiagram
 
 - 저장하지 않은 캡처(자동 저장을 끈 경우, 기본 설정의 핀 캡처, 저장에 실패한 것)는 원본 `QImage` 를 메모리에 계속 쥔다. 다른 곳에 없기 때문이다. 큰 모니터에서 그런 캡처를 많이 하면 최대 150장까지 메모리에 남는다 (4K 한 장이 33MB).
 - JPG 로 저장하면 예전 캡처를 보관함에서 복사하거나 핀으로 띄울 때 파일의 화질 그대로다. 방금 찍은 것만 원본이다.
-- 창 캡처의 폴백(`PrintWindow` 실패 시)은 `screen_under_cursor()` 모니터에서 잘라낸다. 대상 창이 다른 모니터에 있으면 잘못 잘릴 수 있음.
-- 창 캡처에서 대상 창을 못 찾으면 `_finish(None, …)` 로 조용히 취소된다 (안내 없음).
-- 창 캡처는 "활성 창" 기준. 핀캡처 버튼으로 찍으면 `_track_foreground` 가 기억한 직전 외부 창이 대상.
+- 창 캡처의 폴백(`PrintWindow` 실패 시)은 화면에 보이는 대로 잘라낸다. 다른 창에 가려진 부분은 그 창이 찍히고, 모니터 밖으로 나간 부분은 없다.
+- 창 캡처는 "활성 창" 기준. 핀캡처 버튼이나 트레이 메뉴로 찍으면 `_track_foreground` 가 기억한 직전 프로그램 창이 대상이다. 작업 표시줄, 바탕 화면, 시작 메뉴는 앞에 있어도 찍지 않는다 (필요하면 영역 캡처).
 - `PinWindow` 의 "다른 이름으로 저장" 기본 폴더는 홈 (`save_dir` 아님).
 - `_send_quit_to_running` 은 뮤텍스가 "안 열리면" 종료로 본다. 관리자 권한 인스턴스는 접근 거부라 잘못 "종료 확인"될 수 있지만, 설치 프로그램은 그 경우를 `IsAppRunning` 에서 먼저 걸러 `--quit` 을 부르지 않는다.
 - 정부24 전자문서 뷰어(ezPDFReader 2.0G)와 함께 설치되는 Teruten WebCube 가 실행 중이면 모든 GDI 캡처가 검게 나오고, pytest 프로세스에 주입되면 `Windows fatal exception: access violation` 이 한 번 찍힐 수 있다 (시험은 통과, 무해).

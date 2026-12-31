@@ -6,20 +6,13 @@ Windows build machine (CI) and never on a developer's desktop.
 Created: 2026-12-30 by Claude Code
 """
 import ctypes
-import json
-import os
-import queue
-import subprocess
 import sys
-import threading
-import time
 import warnings
-from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QDialog, QGroupBox, QLabel, QMessageBox
 
-from conftest import spin
+from conftest import real_input, spin
 
 CTRL, ALT, SHIFT, WIN = 2, 1, 4, 8
 TAKEN = 1409                                      # ERROR_HOTKEY_ALREADY_REGISTERED
@@ -480,32 +473,9 @@ def test_wm_hotkey_message_starts_a_capture(pc, toolbar, monkeypatch):
 
 # Real keys, pressed by another program (tests/other_program.py) that is in front.
 VK_CONTROL, VK_ALT, VK_A = 0x11, 0x12, 0x41
-real_keys = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"),
-                               reason="presses real keys; only on the Windows build machine")
 
 
-@pytest.fixture
-def other_program():
-    """Send a command to that program and return its answer. Our own event loop keeps running meanwhile."""
-    proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("other_program.py"))],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
-    answers = queue.Queue()
-    threading.Thread(target=lambda: [answers.put(line) for line in proc.stdout], daemon=True).start()
-
-    def ask(*command):
-        proc.stdin.write(" ".join(map(str, command)) + "\n")
-        proc.stdin.flush()
-        deadline = time.monotonic() + 30
-        while answers.empty() and time.monotonic() < deadline:
-            spin(20)
-        return json.loads(answers.get_nowait())
-
-    yield ask
-    proc.stdin.close()                                               # it quits when the pipe closes
-    proc.wait(10)
-
-
-@real_keys
+@real_input
 def test_front_window_never_gets_the_hotkey(pc, toolbar, other_program, monkeypatch):
     """The bug behind v0.10.5: Ctrl+Alt+A captured the screen and also reached the app in front."""
     captured = []
@@ -526,7 +496,7 @@ def test_front_window_never_gets_the_hotkey(pc, toolbar, other_program, monkeypa
     assert captured == ["region"]
 
 
-@real_keys
+@real_input
 def test_pincapture_comes_first_when_another_program_has_the_combo(pc, toolbar, other_program, monkeypatch):
     captured = []
     monkeypatch.setattr(toolbar, "capture", captured.append)
@@ -554,7 +524,7 @@ def test_pincapture_comes_first_when_another_program_has_the_combo(pc, toolbar, 
     assert captured == []
 
 
-@real_keys
+@real_input
 def test_no_key_slips_through_while_the_hook_is_renewed(pc, toolbar, other_program, monkeypatch):
     """The hook is renewed every 30 seconds. A key that comes at that very moment is still PinCapture's."""
     captured = []
@@ -578,7 +548,7 @@ def test_no_key_slips_through_while_the_hook_is_renewed(pc, toolbar, other_progr
         warnings.warn("no key slipped through without the fix either, so this test proves nothing")
 
 
-@real_keys
+@real_input
 def test_capture_screen_takes_the_keyboard_from_another_program(pc, other_program, monkeypatch):
     """Windows lets a program with a registered hotkey come to the front. A key taken by the hook gives no
     such right, and without the keyboard Esc would not close the capture screen."""

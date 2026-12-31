@@ -924,6 +924,19 @@ def screen_under_cursor():
     return s or QGuiApplication.primaryScreen()
 
 
+def crop_from_screen(area: QRect) -> "QImage | None":
+    """물리 픽셀로 준 영역을 그 영역이 가장 많이 걸친 모니터에서 잘라낸다. 어느 모니터에도 없으면 None."""
+    best = QRect()
+    for screen in QGuiApplication.screens():
+        g = screen.geometry()       # Qt 는 모니터의 크기만 배율로 나누고, 왼쪽 위는 물리 픽셀 그대로 둔다
+        seen = QRect(g.topLeft(), g.size() * screen.devicePixelRatio()).intersected(area)
+        if seen.width() * seen.height() > best.width() * best.height():
+            best, source = seen, screen
+    if best.isEmpty():
+        return None
+    return grab_screen_raw(source).copy(best.translated(-source.geometry().topLeft())).toImage()
+
+
 # ---- Windows 전용: 활성 창 캡처 ----
 if IS_WINDOWS:
     import ctypes
@@ -945,17 +958,32 @@ if IS_WINDOWS:
     class _BITMAPINFO(ctypes.Structure):
         _fields_ = [("bmiHeader", _BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
 
-    def _foreground_hwnd(exclude: set):
-        hwnd = _user32.GetForegroundWindow()
-        if not hwnd or hwnd in exclude:
-            pt = wintypes.POINT()
-            _user32.GetCursorPos(ctypes.byref(pt))
-            h = _user32.WindowFromPoint(pt)
-            GA_ROOT = 2
-            hwnd = _user32.GetAncestor(h, GA_ROOT) if h else 0
-            if hwnd in exclude:
-                hwnd = 0
-        return hwnd or None
+    # 프로그램 창이 아닌 Windows 자체의 창: 작업 표시줄, 숨겨진 아이콘(^), 바탕 화면, 시작 메뉴·알림 센터, 작업 보기
+    _SHELL_WINDOWS = {
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
+        "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
+    }
+
+    def is_program_window(hwnd) -> bool:
+        """창 캡처의 대상이 되는 창인지. 핀캡처의 창, Windows 자체의 창, 지금 화면에 없는 창은 아니다."""
+        if not _user32.IsWindowVisible(hwnd) or _user32.IsIconic(hwnd):
+            return False
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        name = ctypes.create_unicode_buffer(256)
+        _user32.GetClassNameW(hwnd, name, 256)
+        if pid.value == os.getpid() or name.value in _SHELL_WINDOWS:
+            return False
+        DWMWA_CLOAKED = 14                      # 다른 가상 데스크톱에 있거나 멈춰 있는 앱. 보이는 창으로 나온다
+        cloaked = wintypes.DWORD()
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+        return not cloaked.value
+
+    def _window_under_cursor():
+        pt = wintypes.POINT()
+        _user32.GetCursorPos(ctypes.byref(pt))
+        GA_ROOT = 2
+        return _user32.GetAncestor(_user32.WindowFromPoint(pt), GA_ROOT)
 
     def _window_rects(hwnd):
         """(보이는 프레임 rect, GetWindowRect) 물리 픽셀 좌표로 반환."""
@@ -1010,29 +1038,20 @@ if IS_WINDOWS:
         _user32.ReleaseDC(0, hdc_screen)
         return img
 
-    def capture_active_window(exclude_hwnds: set, fallback_hwnd=None) -> "QImage | None":
-        hwnd = _foreground_hwnd(exclude_hwnds)
-        if not hwnd and fallback_hwnd and fallback_hwnd not in exclude_hwnds:
-            hwnd = fallback_hwnd    # 직전에 활성화돼 있던 외부 창
-        if not hwnd:
+    def capture_active_window(last_hwnd=None) -> "QImage | None":
+        """앞에 있는 프로그램 창. 트레이나 핀캡처 창에서 시작했으면 직전에 쓰던 창(last_hwnd). 찍을 창이 없으면 None."""
+        for hwnd in (_user32.GetForegroundWindow(), last_hwnd, _window_under_cursor()):
+            if hwnd and is_program_window(hwnd):
+                break
+        else:
             return None
         img = _print_window(hwnd)
         if img is not None and not img.isNull():
             return img
-        # 폴백: 화면에서 창 영역을 잘라냄
         er, _ = _window_rects(hwnd)
-        s = screen_under_cursor()
-        raw = grab_screen_raw(s)
-        dpr = s.devicePixelRatio()
-        sg = s.geometry()
-        phys = QRect(int(er.left - sg.x() * dpr), int(er.top - sg.y() * dpr),
-                     er.right - er.left, er.bottom - er.top)
-        phys = phys.intersected(QRect(0, 0, raw.width(), raw.height()))
-        if not phys.isValid():
-            return raw.toImage()
-        return raw.copy(phys).toImage()
+        return crop_from_screen(QRect(er.left, er.top, er.right - er.left, er.bottom - er.top))
 else:
-    def capture_active_window(exclude_hwnds: set, fallback_hwnd=None) -> "QImage | None":
+    def capture_active_window(last_hwnd=None) -> "QImage | None":
         # Windows 외 환경(테스트용): 마우스가 있는 모니터 전체로 대체
         return grab_screen_raw(screen_under_cursor()).toImage()
 
@@ -4601,6 +4620,26 @@ def write_image(img: QImage, path, quality: int = -1) -> str:
     return reason
 
 
+COPIES_DIR = CONFIG_DIR / "clipboard"
+
+
+def clear_copies() -> None:
+    """저장 안 된 캡처 여러 개를 파일로 복사하려고 만든 임시 PNG 를 지운다."""
+    for png in COPIES_DIR.glob("*.png"):
+        try:
+            png.unlink(missing_ok=True)
+        except OSError:
+            pass                                # 다른 프로그램이 아직 읽고 있다. 다음번에 지운다
+
+
+def clear_copies_at_exit() -> None:
+    """끝날 때도 지운다. 클립보드에 그 파일들이 아직 있으면 첫 장 그림만 남긴다. 지운 파일은 붙여넣을 수 없다."""
+    clip = QApplication.clipboard()
+    if clip.ownsClipboard() and any(Path(u.toLocalFile()).parent == COPIES_DIR for u in clip.mimeData().urls()):
+        clip.setImage(clip.mimeData().imageData())
+    clear_copies()
+
+
 class HistoryEntry:
     """캡처 1건: 메모리 이미지 또는 저장된 파일 경로."""
     THUMB_W = 168
@@ -5745,8 +5784,8 @@ class MainToolbar(QWidget):
         self._update_tooltips()
 
         # 활성 창 추적 (창 캡처용: 이 창이 포커스를 가져도 직전 앱 창을 기억)
+        self._last_ext_hwnd = None
         if IS_WINDOWS:
-            self._last_ext_hwnd = None
             self._fg_timer = QTimer(self)
             self._fg_timer.timeout.connect(self._track_foreground)
             self._fg_timer.start(400)
@@ -6623,28 +6662,21 @@ class MainToolbar(QWidget):
         self._session.blocked.connect(self._capture_blocked)
         self._session.start()
 
-    def _own_hwnds(self) -> set:
-        s = set()
-        for w in QApplication.topLevelWidgets():
-            try:
-                s.add(int(w.winId()))
-            except Exception:
-                pass
-        return s
-
     def _track_foreground(self):
-        """(Windows) 주기적으로 외부 활성 창을 기억 — 창 캡처 버튼용."""
+        """(Windows) 직전에 쓰던 프로그램 창을 기억한다. 트레이나 이 창에서 시작한 창 캡처가 쓴다."""
         try:
             h = _user32.GetForegroundWindow()
-            if h and h not in self._own_hwnds():
+            if h and is_program_window(h):
                 self._last_ext_hwnd = h
         except Exception:
             pass
 
     def _run_window(self):
-        exclude = self._own_hwnds() if IS_WINDOWS else set()
-        fallback = self._last_ext_hwnd if IS_WINDOWS else None
-        img = capture_active_window(exclude, fallback)
+        img = capture_active_window(self._last_ext_hwnd)
+        if img is None:
+            self._finish(None, None, pin=False)
+            self._show_notice("캡처할 창을 찾지 못했어요. 창을 클릭한 뒤 다시 해 주세요.")
+            return
         if is_mostly_black(img) and screens_capture_blocked():
             self._finish(None, None, pin=False)
             self._capture_blocked()
@@ -6930,20 +6962,18 @@ class MainToolbar(QWidget):
                 QApplication.clipboard().setImage(img)
             return
         # 여러 개: 파일 묶음으로 복사 (탐색기·메신저·메일에 붙여넣기 가능).
-        # 저장 안 된 캡처는 ~/.pincapture/clipboard/ 에 임시 저장해 포함. 이미지만 받는 앱을 위해 첫 장도 같이 실음.
-        tmp_dir = CONFIG_DIR / "clipboard"
+        # 저장 안 된 캡처는 COPIES_DIR 에 임시 저장해 포함. 이미지만 받는 앱을 위해 첫 장도 같이 실음.
+        clear_copies()
         try:
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            for old in tmp_dir.glob("*.png"):
-                old.unlink(missing_ok=True)
-        except Exception:
-            pass
+            COPIES_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass                                # 아래에서 저장이 안 되고, 몇 개를 못 했는지 알린다
         urls, first_img, failed = [], None, 0
         for i, e in enumerate(entries):
             p = Path(e.path) if e.path else None
             if p is None or not p.exists():
                 img = e.full_image()
-                p = tmp_dir / f"캡처_{e.ts:%Y%m%d_%H%M%S}_{i}.png"
+                p = COPIES_DIR / f"캡처_{e.ts:%Y%m%d_%H%M%S}_{i}.png"
                 if img is None or write_image(img, p):
                     failed += 1
                     continue
@@ -7276,6 +7306,9 @@ def main() -> int:
             _APP_MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX_NAME)
         except Exception as e:
             print(f"[mutex] 생성 실패: {e}")
+
+    clear_copies()                              # 강제로 꺼졌을 때 남은 것. 켜져 있는 핀캡처가 없는 것을 확인한 뒤에만
+    app.aboutToQuit.connect(clear_copies_at_exit)   # PC 를 끄거나 로그아웃할 때도 온다
 
     toolbar = MainToolbar(cfg, server)
     if IS_WINDOWS:

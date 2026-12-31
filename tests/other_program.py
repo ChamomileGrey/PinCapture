@@ -1,8 +1,11 @@
-"""Another program, for test_hotkeys.py on the Windows build machine. It was running before PinCapture.
+"""Another program, for the tests on the Windows build machine. It was running before PinCapture.
 
 It shows a plain window and presses real keys, so nothing else should start it. It reads one command per
 line on stdin and answers each with one JSON line:
   front               click the window to the front, as a user would   -> true when it is in front
+  tray                the same with a window like that of the hidden tray icons (^), a part of the taskbar
+  minimize, hide      put the plain window away while that of the tray is in front -> true when that one still is
+  cloak               the same, the way Windows does it with the windows of another virtual desktop
   register MODS KEY   take a combo with RegisterHotKey                -> the error code, 0 when it is ours
   press KEY...        hold the keys in order, the last one long enough to repeat, then let go
                       -> what this program got: {"hotkeys": count, "keys": [...], "menu": opened by Alt alone}
@@ -48,14 +51,23 @@ def key(vk, up=False, wait=30):
     pump(wait)
 
 
-def front():
-    user32.SetCursorPos(200, 200)
+def front(hwnd, x, y):
+    user32.ShowWindow(hwnd, 9)                                       # SW_RESTORE
+    pump(50)
+    user32.SetCursorPos(x, y)
     user32.mouse_event(0x0002, 0, 0, 0, 0)
     user32.mouse_event(0x0004, 0, 0, 0, 0)
     deadline = time.monotonic() + 5
-    while user32.GetForegroundWindow() != window and time.monotonic() < deadline:
+    while user32.GetForegroundWindow() != hwnd and time.monotonic() < deadline:
         pump(50)
-    return user32.GetForegroundWindow() == window
+    return user32.GetForegroundWindow() == hwnd
+
+
+def put_away(function, *arguments):
+    """SW_MINIMIZE and SW_HIDE would bring another window to the front. On the build machine there is one."""
+    function(window, *arguments)
+    pump(50)
+    return user32.GetForegroundWindow() == tray
 
 
 def press(*vks, taps=0):
@@ -74,12 +86,20 @@ def press(*vks, taps=0):
     return {"hotkeys": len(hotkeys), "keys": keys, "menu": bool(menus)}
 
 
-window_class = pc._WNDCLASSW(lpfnWndProc=on_message, lpszClassName="PinCaptureTestOtherProgram")
-pc._hotkey_api.RegisterClassW(ctypes.byref(window_class))
-window = pc._hotkey_api.CreateWindowExW(                             # WS_EX_TOPMOST, WS_POPUP | WS_VISIBLE
-    0x8, "PinCaptureTestOtherProgram", None, 0x90000000, 100, 100, 300, 200, None, None, None, None)
+def create_window(name, style, *place):
+    white = pc._WNDCLASSW(lpfnWndProc=on_message, lpszClassName=name, hbrBackground=6)   # COLOR_WINDOW + 1
+    pc._hotkey_api.RegisterClassW(ctypes.byref(white))
+    return pc._hotkey_api.CreateWindowExW(0x8, name, None, style, *place, None, None, None, None)   # WS_EX_TOPMOST
+
+
+window = create_window("PinCaptureTestOtherProgram", 0x90000000, 100, 100, 300, 200)     # WS_POPUP | WS_VISIBLE
+tray = create_window("TopLevelWindowForOverflowXamlIsland", 0x80000000, 500, 100, 240, 120)
 holder = pc._HotkeyWindow(hotkeys.append)
-commands = {"front": front, "press": press, "tap": lambda taps, *vks: press(*vks, taps=taps),
+commands = {"front": lambda: front(window, 200, 200), "tray": lambda: front(tray, 600, 150),
+            "minimize": lambda: put_away(user32.ShowWindow, 7),      # SW_SHOWMINNOACTIVE
+            "hide": lambda: put_away(user32.SetWindowPos, None, 0, 0, 0, 0, 0x97),     # SWP_HIDEWINDOW, all else stays
+            "cloak": lambda: put_away(ctypes.windll.dwmapi.DwmSetWindowAttribute, 13, ctypes.byref(ctypes.c_int(1)), 4),
+            "press": press, "tap": lambda taps, *vks: press(*vks, taps=taps),
             "register": lambda mods, vk: holder.register(mods * 256 + vk, mods, vk)}
 
 lines = queue.Queue()

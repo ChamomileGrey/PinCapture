@@ -7,10 +7,15 @@ Every test runs headless (Qt offscreen) with an isolated home folder AND an isol
 Separate-process tests do the same through _isolation.isolated_env().
 Run:  py -3.13 -m pytest -q
 """
+import json
 import os
+import queue
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -108,6 +113,32 @@ def shown(pc, toolbar, monkeypatch):
     yield toolbar
     for left in frozen_screens():
         left.close()
+
+
+# These press real keys, or need the real windows of another program (tests/other_program.py).
+real_input = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"),
+                                reason="real keys and windows; only on the Windows build machine")
+
+
+@pytest.fixture
+def other_program():
+    """Send a command to that program and return its answer. Our own event loop keeps running meanwhile."""
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("other_program.py"))],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    answers = queue.Queue()
+    threading.Thread(target=lambda: [answers.put(line) for line in proc.stdout], daemon=True).start()
+
+    def ask(*command):
+        proc.stdin.write(" ".join(map(str, command)) + "\n")
+        proc.stdin.flush()
+        deadline = time.monotonic() + 30
+        while answers.empty() and time.monotonic() < deadline:
+            spin(20)
+        return json.loads(answers.get_nowait())
+
+    yield ask
+    proc.stdin.close()                                               # it quits when the pipe closes
+    proc.wait(10)
 
 
 # pytest's verdict, captured once the session has actually run.

@@ -72,7 +72,7 @@ def test_blocked_region_pin_full_show_explanation_not_black_screen(pc, toolbar, 
 def test_blocked_window_capture(pc, toolbar, monkeypatch):
     primary = QGuiApplication.primaryScreen()
     monkeypatch.setattr(pc, "grab_screen_raw", lambda s: _pixmap(s, QColor(0, 0, 0)))
-    monkeypatch.setattr(pc, "capture_active_window", lambda ex, fb=None: _pixmap(primary, QColor(0, 0, 0)).toImage())
+    monkeypatch.setattr(pc, "capture_active_window", lambda _last: _pixmap(primary, QColor(0, 0, 0)).toImage())
     toolbar.capture("window")
     spin(500)
     assert len(toolbar.history) == 0
@@ -82,7 +82,7 @@ def test_blocked_window_capture(pc, toolbar, monkeypatch):
 def test_genuinely_black_window_is_still_captured(pc, toolbar, monkeypatch):
     primary = QGuiApplication.primaryScreen()
     monkeypatch.setattr(pc, "grab_screen_raw", lambda s: _pixmap(s, QColor(30, 60, 90)))
-    monkeypatch.setattr(pc, "capture_active_window", lambda ex, fb=None: _pixmap(primary, QColor(0, 0, 0)).toImage())
+    monkeypatch.setattr(pc, "capture_active_window", lambda _last: _pixmap(primary, QColor(0, 0, 0)).toImage())
     toolbar.capture("window")
     spin(500)
     assert len(toolbar.history) == 1
@@ -131,7 +131,7 @@ def test_mostly_black_window_on_a_normal_desktop_is_kept(pc, toolbar, monkeypatc
     dark = QImage(80, 80, QImage.Format.Format_RGB32)
     dark.fill(QColor(0, 0, 0))
     dark.setPixelColor(0, 0, QColor(8, 8, 8))
-    monkeypatch.setattr(pc, "capture_active_window", lambda ex, fb=None: dark)
+    monkeypatch.setattr(pc, "capture_active_window", lambda _last: dark)
     toolbar.capture("window")
     spin(500)
     assert len(toolbar.history) == 1
