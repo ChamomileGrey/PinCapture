@@ -5089,15 +5089,26 @@ if IS_WINDOWS:
              "RelaunchDisplayNameResource": 4, "ID": 5}
     _CSIDL = {"Desktop": 0x10, "Startup": 0x07, "Programs": 0x02}
 
+    def _check(hr: int) -> None:
+        if hr < 0:
+            raise _ct.WinError(hr)
+
     def _special_folder(name: str) -> Path:
+        """Windows 기본 폴더. 지워졌거나 아직 없으면 Windows 가 만든다(CSIDL_FLAG_CREATE)."""
         buf = _ct.create_unicode_buffer(260)
-        _ct.windll.shell32.SHGetFolderPathW(None, _CSIDL[name], None, 0, buf)
+        _check(_ct.windll.shell32.SHGetFolderPathW(None, _CSIDL[name] | 0x8000, None, 0, buf))
         return Path(buf.value)
 
     def _com_method(obj, index, *argtypes):
         vtable = _ct.cast(obj, _ct.POINTER(_ct.c_void_p))[0]
         fn = _ct.cast(vtable, _ct.POINTER(_ct.c_void_p))[index]
         return _ct.WINFUNCTYPE(_ct.c_long, _ct.c_void_p, *argtypes)(fn)
+
+    def _com_query(obj, iid: _GUID):
+        """같은 개체의 다른 인터페이스 (IUnknown::QueryInterface). 다 쓰면 Release 한다."""
+        found = _ct.c_void_p()
+        _check(_com_method(obj, 0, _ct.c_void_p, _ct.c_void_p)(obj, _ct.byref(iid), _ct.byref(found)))
+        return found
 
     def _propstore_set(ps, props: dict) -> None:
         """IPropertyStore 에 문자열 속성을 쓰고 Commit. vtable: 0-2 IUnknown, 5 GetValue, 6 SetValue, 7 Commit."""
@@ -5123,19 +5134,28 @@ if IS_WINDOWS:
         finally:
             Release(ps)
 
-    def set_shortcut_app_id(lnk: "str | Path") -> bool:
-        """바로가기(.lnk) 파일에 System.AppUserModel.ID 를 기록."""
+    def write_shortcut(lnk: Path, argv: "list[str]", folder: Path, icon: "Path | None") -> None:
+        """바로가기(.lnk) 파일을 쓴다. 있던 것은 덮어쓴다. 창과 같은 AppUserModelID 도 넣는다. 못 쓰면 OSError.
+        vtable: IUnknown 0 QueryInterface, 2 Release / IShellLinkW 9 SetWorkingDirectory, 11 SetArguments,
+        17 SetIconLocation, 20 SetPath / IPersistFile 6 Save."""
+        import subprocess
+        link = _ct.c_void_p()
+        _check(_ct.windll.ole32.CoCreateInstance(
+            _ct.byref(_GUID("{00021401-0000-0000-C000-000000000046}")), None, 1,       # ShellLink, 이 프로세스 안에서
+            _ct.byref(_GUID("{000214F9-0000-0000-C000-000000000046}")), _ct.byref(link)))
         try:
-            ps = _ct.c_void_p()
-            hr = _ct.windll.shell32.SHGetPropertyStoreFromParsingName(
-                _ct.c_wchar_p(str(lnk)), None, 2, _ct.byref(_IID_IPropertyStore), _ct.byref(ps))  # GPS_READWRITE
-            if hr < 0:
-                raise OSError(f"SHGetPropertyStoreFromParsingName hr={hr & 0xffffffff:#x}")
-            _propstore_set(ps, {"ID": APP_USER_MODEL_ID})
-            return True
-        except Exception as e:
-            print(f"[taskbar] 바로가기 AppID 기록 실패 ({lnk}): {e}")
-            return False
+            for index, text in (20, argv[0]), (11, subprocess.list2cmdline(argv[1:])), (9, str(folder)):
+                _check(_com_method(link, index, _ct.c_wchar_p)(link, text))
+            if icon:
+                _check(_com_method(link, 17, _ct.c_wchar_p, _ct.c_int)(link, str(icon), 0))
+            _propstore_set(_com_query(link, _IID_IPropertyStore), {"ID": APP_USER_MODEL_ID})
+            file = _com_query(link, _GUID("{0000010B-0000-0000-C000-000000000046}"))
+            try:
+                _check(_com_method(file, 6, _ct.c_wchar_p, _ct.c_int)(file, str(lnk), 1))
+            finally:
+                _com_method(file, 2)(file)
+        finally:
+            _com_method(link, 2)(link)
 
     def set_window_taskbar_identity(hwnd: int) -> bool:
         """메인 창에 AppID + 재실행 명령/이름/아이콘을 기록 → 실행 중 창에서 고정해도 핀캡처로 고정됨."""
@@ -5212,9 +5232,6 @@ if IS_WINDOWS:
             print(f"[window] 전경 전환 실패: {e}")
             return False
 else:
-    def set_shortcut_app_id(lnk) -> bool:
-        return False
-
     def set_window_taskbar_identity(hwnd: int) -> bool:
         return False
 
@@ -5234,42 +5251,18 @@ def create_shortcut(where: str) -> "tuple[bool, str]":
     Windows 는 실행 중인 창을 작업 표시줄에 고정할 때 AppID 가 같은 시작 메뉴 바로가기를 찾아 쓴다."""
     if not IS_WINDOWS:
         return False, "Windows에서만 만들 수 있어요."
-    try:
-        import base64
-        import subprocess
-
-        def q(s) -> str:                     # PowerShell 작은따옴표 문자열 이스케이프
-            return str(s).replace("'", "''")
-
-        ico = app_icon_path()
-        ico_line = f"$s.IconLocation='{q(ico)},0';" if ico else ""
-        places = [where] if where == "Programs" else [where, "Programs"]
-        made = []
-        for place in places:
-            # 시작 프로그램(자동 실행)은 창 없이 트레이로 시작
-            argv = launch_argv("--tray") if place == "Startup" else launch_argv()
-            ps = (
-                f"$d=[Environment]::GetFolderPath('{place}');"
-                "$s=(New-Object -ComObject WScript.Shell)"
-                ".CreateShortcut(\"$d\\핀캡처.lnk\");"
-                f"$s.TargetPath='{q(argv[0])}';"
-                f"$s.Arguments='{q(subprocess.list2cmdline(argv[1:]))}';"
-                f"$s.WorkingDirectory='{q(app_dir())}';"
-                f"{ico_line}"
-                "$s.Save()"
-            )
-            enc = base64.b64encode(ps.encode("utf-16-le")).decode()
-            r = subprocess.run(["powershell", "-NoProfile", "-EncodedCommand", enc],
-                               capture_output=True, timeout=30, creationflags=_NO_WINDOW)
-            if r.returncode != 0:
-                err = (r.stderr or b"").decode(errors="replace")[:300]
-                return False, f"바로가기 생성 실패 ({_SHORTCUT_PLACES[place]}): {err}"
-            set_shortcut_app_id(_special_folder(place) / "핀캡처.lnk")   # 작업 표시줄 고정용 AppID
-            made.append(_SHORTCUT_PLACES[place])
-        note = "" if FROZEN else " pythonw로 실행해서 터미널 창 없이 켜져요."
-        return True, f"{' · '.join(made)}에 '핀캡처' 바로가기를 만들었어요.{note}"
-    except Exception as e:
-        return False, f"바로가기 생성 실패: {e}"
+    places = [where] if where == "Programs" else [where, "Programs"]
+    for place in places:
+        # 시작 프로그램(자동 실행)은 창 없이 트레이로 시작
+        argv = launch_argv("--tray") if place == "Startup" else launch_argv()
+        try:
+            write_shortcut(_special_folder(place) / "핀캡처.lnk", argv, app_dir(), app_icon_path())
+        except OSError as e:
+            print(f"[shortcut] {place}: {e}")
+            return False, f"{_SHORTCUT_PLACES[place]}에 바로가기를 만들지 못했어요.\n{e.strerror or e}"
+    made = " · ".join(_SHORTCUT_PLACES[place] for place in places)
+    note = "" if FROZEN else " pythonw로 실행해서 터미널 창 없이 켜져요."
+    return True, f"{made}에 '핀캡처' 바로가기를 만들었어요.{note}"
 
 
 # ---------------------------------------------------------------------------
