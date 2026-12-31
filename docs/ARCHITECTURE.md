@@ -395,9 +395,9 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 - 현재 폴더의 `selftest_out/` 에 `main.png`, `settings.png`, `welcome.png`, `about.png`, `pin.png`, `overlay.png` 저장 (더미 캡처 3개, 더미 정지 화면).
 - 오버레이 좌표 변환과 200% DPI 변환(`dpi_mapping_ok` / `dpi_mapping_FAIL`)을 출력.
 - 단축키 상태(`available`, `listener_alive`, `shared`, `error`), 버전, `FROZEN`, `launch_argv`, `relaunch_command`, `app_dir`, 아이콘 경로를 출력.
-- 쓰는 곳: `installer/build.py` 의 빌드 후 연기 시험(EXE, offscreen), `tests/test_process.py`, `docs/images/` 스크린샷.
+- 쓰는 곳: `installer/build.py` 의 빌드 후 연기 시험(EXE, offscreen), `tests/test_process.py`.
 - 주의: 종료 코드는 렌더링이 끝나면 항상 0 (`dpi_mapping_FAIL` 이어도). `MainToolbar(cfg)` 를 실제로 만들므로 단축키를 잠깐 실제 등록하고(핀캡처가 켜져 있으면 모두 겹쳐서 훅으로 받는다), 홈을 격리하지 않으면 실제 설정 파일을 읽는다.
-- 스크린샷 다시 만들기: offscreen 은 글꼴이 없어 글자가 안 나오므로 실제 Windows 화면에서, 격리된 홈과 중립 저장 폴더(예: `C:\Users\<사용자>\Pictures\PinCapture`)로 실행 — 설정 창 그림에 경로가 찍힌다. 켜 둔 핀캡처는 먼저 종료한다 (겹친 단축키 안내가 찍힌다).
+- README 그림은 여기가 아니라 `docs/images/make.py` 가 그린다. offscreen 은 글꼴이 없어 글자가 안 나오므로 실제 Windows 화면에서 실행한다. 홈은 임시 폴더, 저장 폴더는 `C:\Users\사용자\…`, 단축키는 등록하지 않아 켜 둔 핀캡처에 영향이 없다.
 
 ---
 
@@ -565,7 +565,7 @@ sequenceDiagram
 
 | 바꿀 것 | 고칠 곳 |
 |---|---|
-| **UI 문구** | 번역 테이블 없음 — `pincapture.py` 안의 리터럴. 위치: `_excepthook`, `_handle_missing_deps`, `SelectionOverlay.paintEvent`(안내 태그), `PinWindow`(툴팁·`contextMenuEvent`), `PreviewPane.paintEvent`, `create_shortcut`, `SettingsDialog`, `MainToolbar` 의 `_build_ui`·`_update_tooltips`·`_build_tray`·`closeEvent`·`_capture_blocked`·`_notify`·`_refresh_info`·`_copy_selected`·`_save_selected_as`. 말투는 모두 해요체이고 `tests/test_texts.py` 가 소스를 읽어 검사한다. 다른 시험도 일부 문구를 검사: `tests/test_history.py`(`"2개 선택"`, `"목록에서 제거 (2)"`, `"아직 캡처가 없어요"`), `tests/test_capture_blocked.py`(`"전자문서"`, `"닫"`, 버튼에 `"다시 시작"` 없음). 버튼·메뉴 이름을 바꾸면 `installer/docs/사용법.txt` 와 `docs/images/*.png`(13절 방법으로 다시 생성)도. 설치 프로그램 문구는 `installer/PinCapture.iss` 에 따로 |
+| **UI 문구** | 번역 테이블 없음 — `pincapture.py` 안의 리터럴. 위치: `_excepthook`, `_handle_missing_deps`, `SelectionOverlay.paintEvent`(안내 태그), `PinWindow`(툴팁·`contextMenuEvent`), `PreviewPane.paintEvent`, `create_shortcut`, `SettingsDialog`, `MainToolbar` 의 `_build_ui`·`_update_tooltips`·`_build_tray`·`closeEvent`·`_capture_blocked`·`_notify`·`_refresh_info`·`_copy_selected`·`_save_selected_as`. 말투는 모두 해요체이고 `tests/test_texts.py` 가 소스를 읽어 검사한다. 다른 시험도 일부 문구를 검사: `tests/test_history.py`(`"2개 선택"`, `"목록에서 제거 (2)"`, `"아직 캡처가 없어요"`), `tests/test_capture_blocked.py`(`"전자문서"`, `"닫"`, 버튼에 `"다시 시작"` 없음). 버튼·메뉴 이름을 바꾸면 `installer/docs/사용법.txt` 와 `docs/images/*.png`(`docs/images/make.py` 로 다시 그림)도. 설치 프로그램 문구는 `installer/PinCapture.iss` 에 따로 |
 | **새 캡처 모드** | ① `MainToolbar.capture` 에 분기·지연 (`_try_capture` 를 거쳐 부른다) ② `_run_<모드>()` 작성 — 차단 확인(`is_pure_black` + `screens_capture_blocked` → `_finish(None, None, …)` 후 `_capture_blocked()`), 끝에 `_finish` 정확히 한 번 ③ 버튼: `_build_ui` 에 `ToolButton` + `make_icon` 용 `_draw_<종류>` ④ `_update_tooltips` ⑤ 트레이: `_build_tray` ⑥ 단축키: `DEFAULTS["hotkeys"]` 키 + `HOTKEY_LABELS` (`HotkeyManager` 는 모드 문자열을 그대로 emit) ⑦ 명령줄: `main()` 의 `add_argument` 와 캡처 플래그 루프 ⑧ 시험 `tests/test_capture_blocked.py` 방식 ⑨ `사용법.txt` |
 | **새 설정** | ① `DEFAULTS` 에 키 (기존 사용자는 `load_config` 병합으로 자동 기본값) ② `SettingsDialog.__init__` 에 위젯, `_accept` 에서 `cfg` 에 기록 ③ 쓰는 곳에서 `self.cfg["키"]` ④ 시험 픽스처가 끄거나 고정해야 하면 `tests/conftest.py` 의 `toolbar` 의 `cfg.update` ⑤ 2절 표, `사용법.txt` |
 | **새 트레이 메뉴 항목** | `MainToolbar._build_tray` 에 `m.addAction(문구, 슬롯)`. 트레이가 없는 환경(`_tray is None`)에서도 같은 기능에 닿을 길이 필요하면 메인 창 버튼도 |

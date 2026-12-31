@@ -22,7 +22,7 @@
   py -3.13 -c "import sys;b=open(sys.argv[1],'rb').read();print(b[:3]==b'\xef\xbb\xbf', b.count(b'\n')==b.count(b'\r\n'))" installer\docs\사용법.txt
   ```
 - 의존성이 바뀌었으면 `requirements*.txt`, `installer/docs/THIRD_PARTY_NOTICES.txt`, `installer/docs/licenses/`를 고쳐요.
-- 화면 모양이 바뀌었으면 `docs/images/`를 다시 만들어요(`docs/ARCHITECTURE.md` 13절).
+- 화면 모양이 바뀌었으면 `py -3.13 docs\images\make.py`로 README 그림을 다시 그려요. 창은 뜨지 않고, 내 설정과 캡처는 쓰지 않아요.
 
 ## 2. 시험
 
@@ -100,7 +100,7 @@ GitHub → Actions → `build` 실행이 끝나면 아래를 확인해요.
 ## 7. 게시
 
 1. 초안 릴리스를 편집해요. 제목은 `핀캡처 X.Y.Z`로 해요.
-2. 본문에 **CI가 만든** `_배포안내.txt` 내용 전체와 `CHANGELOG.md`의 해당 버전 항목을 붙여요.
+2. 본문에 **CI가 만든** `_배포안내.txt` 내용 전체와 `CHANGELOG.md`의 해당 버전 항목을 붙여요. 바로 앞에 따로 공개하지 않은 버전이 있으면 그 항목도 붙여요.
    - PyInstaller 빌드는 바이트 단위로 재현되지 않아서, 로컬 빌드의 SHA-256은 CI 설치 파일과 달라요. 반드시 첨부된 파일 기준 값을 써요.
    - 첨부 파일을 받아서 직접 확인해요: `Get-FileHash .\PinCapture-Setup-X.Y.Z.exe -Algorithm SHA256`
 3. 가능하면 설치 파일을 VirusTotal로 검사해요. 오탐이 나오면 게시 전에 백신사에 신고해요.

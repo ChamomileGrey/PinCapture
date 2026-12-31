@@ -45,7 +45,7 @@
 <table>
   <tr>
     <td><img src="docs/images/screenshot-settings.png" width="360" alt="설정 창: 저장 폴더, 캡처 동작, 바로가기, 전역 단축키"></td>
-    <td valign="top"><img src="docs/images/screenshot-pin.png" width="300" alt="화면에 고정된 핀 창"><br><sub>핀 창(위)과 설정 창(왼쪽). 단축키는 설정에서 바꿀 수 있습니다.</sub></td>
+    <td valign="top"><img src="docs/images/screenshot-overlay.png" width="300" alt="영역 지정: 멈춘 화면에서 드래그로 고르는 중, 고른 크기가 픽셀로 나옴"><br><br><img src="docs/images/screenshot-pin.png" width="300" alt="화면에 고정된 핀 창"><br><sub>영역 지정(위), 핀 창(아래), 설정 창(왼쪽). 단축키는 설정에서 바꿀 수 있습니다.</sub></td>
   </tr>
 </table>
 
@@ -164,7 +164,7 @@ Get-FileHash .\PinCapture-Setup-*.exe -Algorithm SHA256
 | `tests/` | pytest 테스트 (Qt offscreen, 임시 홈과 임시 저장 폴더를 써서 실제 `~/.pincapture`와 저장 폴더, 실행 중인 핀캡처는 건드리지 않음) |
 | `installer/` | `build.py`, `PinCapture.spec`(PyInstaller onedir), `PinCapture.iss`(Inno Setup), `try_setup.py`(자동 빌드에서 설치·업데이트·제거 시험), 사용자 문서·라이선스 |
 | `.github/workflows/build.yml` | 테스트 + 설치 파일 빌드와 시험, `vX.Y.Z` 태그면 초안(draft) 릴리스 생성 |
-| `docs/` | 개발 문서, 검토·사건 기록, 스크린샷 |
+| `docs/` | 개발 문서, 검토·사건 기록, 화면 그림(`images/make.py`로 다시 그림) |
 
 자세한 개발 안내는 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), 배포 절차는 [docs/RELEASE.md](docs/RELEASE.md)를 봅니다.
 
