@@ -144,6 +144,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    sys.stdout.flush()
     HOME.cleanup()
-    os._exit(0)                                                        # Qt may crash while Python ends

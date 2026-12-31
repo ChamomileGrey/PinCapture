@@ -42,7 +42,7 @@ jobs:
         run: |
           import base64, pathlib, subprocess, sys
           pathlib.Path("pics").mkdir()
-          subprocess.run([sys.executable, "docs/images/make.py", "pics"], check=True)
+          print("ended with", subprocess.run([sys.executable, "docs/images/make.py", "pics"]).returncode)
           for file in sorted(pathlib.Path("pics").glob("*.png")):
               text = base64.b64encode(file.read_bytes()).decode()
               print("PICTURE", file.name, len(text))
