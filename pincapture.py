@@ -177,8 +177,12 @@ def _excepthook(t, v, tb):
     import traceback
     msg = "".join(traceback.format_exception(t, v, tb))
     print(msg, file=sys.stderr)
-    _msgbox("핀캡처 오류",
-            f"예상치 못한 오류로 종료돼.\n\n{msg[-1200:]}\n\n전체 로그: {LOG_PATH}")
+    # 켜진 뒤에 난 오류는 하던 일만 멈추고, 앱은 계속 돈다. 켜는 도중이면 거기서 끝난다
+    core = sys.modules.get("PySide6.QtCore")
+    running = core is not None and core.QThread.currentThread().loopLevel() > 0
+    what = ("오류가 생겨서 하던 일을 끝내지 못했어요. 핀캡처는 계속 켜져 있어요." if running
+            else "오류 때문에 핀캡처를 켜지 못했어요.")
+    _msgbox("핀캡처 오류", f"{what}\n\n{msg[-1200:]}\n\n전체 로그: {LOG_PATH}")
 
 
 _setup_logging()
@@ -235,10 +239,10 @@ def _handle_missing_deps(err: Exception) -> None:
         # 설치된 EXE 에서 Qt 를 못 불러온 경우: 다른 Python 을 찾거나 pip 안내를 하면 안 됨
         print(f"[deps] EXE 에서 Qt 구성 요소를 불러오지 못함: {err}")
         _msgbox(f"{APP_NAME} 실행 실패",
-                "프로그램 구성 요소를 불러오지 못했습니다.\n\n"
+                "프로그램 구성 요소를 불러오지 못했어요.\n\n"
                 "· 백신 프로그램이 핀캡처 파일을 차단하거나 격리했는지 확인해 주세요.\n"
                 "· 설치 파일로 핀캡처를 다시 설치해 주세요.\n"
-                "· Windows 10 / 11 (64비트)에서만 실행됩니다.\n\n"
+                "· Windows 10 / 11 (64비트)에서만 실행돼요.\n\n"
                 f"오류: {err}\n로그: {LOG_PATH}")
         sys.exit(1)
     import subprocess
@@ -258,7 +262,7 @@ def _handle_missing_deps(err: Exception) -> None:
         except Exception as e:
             print(f"[deps] 재실행 실패: {e}")
     pip_py = sys.executable
-    _msgbox("핀캡처 — 필요한 패키지가 없음",
+    _msgbox("핀캡처 — 필요한 패키지가 없어요",
             "이 Python에는 PySide6가 설치돼 있지 않아서 실행할 수 없어요.\n\n"
             f"실행한 Python: {pip_py}\n\n"
             "해결 (명령 프롬프트에서):\n"
@@ -462,12 +466,13 @@ def hotkey_label(combo: str) -> str:
     return "+".join(out) or "없음"
 
 
-def third_party_notices_path() -> Path:
-    """설치본은 프로그램 폴더, 소스 실행은 installer/docs 의 고지 파일."""
-    bundled = app_dir() / "THIRD_PARTY_NOTICES.txt"
-    if bundled.is_file():
-        return bundled
-    return app_dir() / "installer" / "docs" / "THIRD_PARTY_NOTICES.txt"
+def open_doc(name: str, parent=None) -> None:
+    """함께 설치되는 문서를 연다. 설치본은 프로그램 폴더, 소스 실행은 installer/docs 에 있다."""
+    path = app_dir() / name
+    if not path.is_file():
+        path = app_dir() / "installer" / "docs" / name
+    if not (path.is_file() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))):
+        QMessageBox.information(parent, APP_NAME, f"파일을 열지 못했어요. 설치 폴더에 있는지 확인해 주세요.\n\n{app_dir() / name}")
 
 
 def open_kofi() -> None:
@@ -4750,14 +4755,15 @@ class HistoryEntry:
 
 
 class PreviewPane(QWidget):
-    """보관함 메인 미리보기 (비율 유지, 100% 이상 확대 안 함)."""
-    NO_CAPTURES = "아직 캡처가 없어요\n위쪽 버튼이나 단축키로 화면을 찍어 보세요"
+    """보관함 메인 미리보기 (비율 유지, 100% 이상 확대 안 함). 그림이 없으면 대신 글을 보여 준다."""
+    NO_CAPTURES = "아직 캡처가 없어요"
     FILE_GONE = "이 캡처를 열 수 없어요\n파일을 옮겼거나 지웠는지 확인해 주세요"
 
     def __init__(self):
         super().__init__()
         self._pm = None
         self._no_image = self.NO_CAPTURES
+        self._hotkeys = []                      # 아직 캡처가 없을 때 보여 줄 (이름, 단축키)
         self.setMinimumSize(320, 240)
 
     def set_image(self, img: "QImage | None", no_image: str = NO_CAPTURES):
@@ -4766,12 +4772,36 @@ class PreviewPane(QWidget):
         self._no_image = no_image
         self.update()
 
+    def set_hotkeys(self, hotkeys: "list[tuple[str, str]]"):
+        self._hotkeys = hotkeys
+        self.update()
+
+    def _paint_first_steps(self, p: QPainter):
+        """처음 쓰는 사람에게 무엇을 누르면 되는지 보여 준다. 단축키는 가운데에서 오른쪽 끝을 맞춘다."""
+        row = p.fontMetrics().height() * 3 // 2
+        mid, y = self.width() // 2, (self.height() - row * (len(self._hotkeys) + 4)) // 2
+        center = Qt.AlignmentFlag.AlignCenter
+        p.drawText(QRect(0, y, self.width(), row), center, self._no_image)
+        y += 2 * row
+        for name, key in self._hotkeys:
+            p.setPen(QColor("#D5DAE3"))
+            p.drawText(QRect(0, y, mid - 8, row), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, key)
+            p.setPen(QColor("#8A93A3"))
+            p.drawText(QRect(mid + 8, y, mid, row), Qt.AlignmentFlag.AlignVCenter, name)
+            y += row
+        p.drawText(QRect(0, y + row, self.width(), row), center,
+                   "다른 프로그램을 쓰는 중에도 단축키로 찍을 수 있어요" if self._hotkeys
+                   else "위쪽 버튼으로 화면을 찍어 보세요")
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#2B303A"))
         if self._pm is None:
             p.setPen(QColor("#8A93A3"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._no_image)
+            if self._no_image == self.NO_CAPTURES:
+                self._paint_first_steps(p)
+            else:
+                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._no_image)
             p.end()
             return
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -5438,9 +5468,15 @@ class WelcomeDialog(ScrollDialog):
         v.addWidget(g2)
         v.addWidget(_muted(
             "창의 ×를 눌러도 트레이에서 단축키는 계속 동작해요. "
-            "끝내려면 트레이 아이콘을 우클릭하고 종료를 눌러 주세요."
+            "끝내려면 트레이 아이콘을 우클릭하고 종료를 눌러 주세요. "
+            "아이콘이 안 보이면 작업 표시줄 오른쪽의 ^ 안에 있어요."
         ))
 
+        more = QPushButton("자세한 사용법")
+        more.setToolTip("모든 기능과 문제 해결을 적은 사용법.txt를 열어요.")
+        more.setAutoDefault(False)              # Enter 는 시작하기
+        more.clicked.connect(lambda: open_doc("사용법.txt", self))
+        self.bottom.insertWidget(0, more)
         btn = QPushButton("시작하기")
         btn.setObjectName("primary")
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5481,7 +5517,7 @@ class AboutDialog(ScrollDialog):
         notices = QPushButton("서드파티 고지 열기")
         notices.setCursor(Qt.CursorShape.PointingHandCursor)
         notices.setToolTip("Qt 등 설치본에 포함된 오픈소스 고지를 열어요.")
-        notices.clicked.connect(self._open_notices)
+        notices.clicked.connect(lambda: open_doc("THIRD_PARTY_NOTICES.txt", self))
         lv.addWidget(notices, alignment=Qt.AlignmentFlag.AlignLeft)
         v.addWidget(lic)
 
@@ -5501,15 +5537,6 @@ class AboutDialog(ScrollDialog):
         close = QPushButton("닫기")
         close.clicked.connect(self.accept)
         self.bottom.addWidget(close)
-
-    def _open_notices(self):
-        path = third_party_notices_path()
-        if not path.is_file():
-            QMessageBox.information(
-                self, "서드파티 고지",
-                "고지 파일을 찾지 못했어요.\n설치 폴더의 THIRD_PARTY_NOTICES.txt를 확인해 주세요.")
-            return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
 # ---------------------------------------------------------------------------
@@ -6092,17 +6119,18 @@ class MainToolbar(QWidget):
         why = hotkeys.failed.get(mode) if hotkeys is not None else None
         return f"단축키: {hotkey_label(combo)}" + (f" (지금 쓸 수 없어요. {why})" if why else "")
 
-    def _release_hotkey(self) -> str:
-        """클릭 통과를 끄는 단축키. 등록하지 못했으면 빈 문자열 (핀 안내가 안 되는 키를 알려 주지 않게)."""
-        if "clickthrough" in self.hotkeys.failed:
+    def _usable_hotkey(self, mode: str) -> str:
+        """지금 쓸 수 있는 단축키 (설정 파일의 표기). 정하지 않았거나 등록하지 못했으면 빈 문자열."""
+        hotkeys = getattr(self, "hotkeys", None)      # 화면을 만드는 동안에는 아직 없다
+        if hotkeys is not None and mode in hotkeys.failed:
             return ""
-        return self.cfg.get("hotkeys", {}).get("clickthrough", "")
+        return (self.cfg.get("hotkeys") or {}).get(mode, "")
 
     def _restart_hotkeys(self) -> None:
-        """단축키를 다시 등록하고, 핀 안내와 툴팁을 그 결과에 맞춘다."""
+        """단축키를 다시 등록하고, 단축키가 적힌 곳(핀 안내, 툴팁, 첫 화면)을 그 결과에 맞춘다."""
         self.hotkeys.restart(self.cfg["hotkeys"])
         for pin in self._pins:
-            pin.release_hotkey = self._release_hotkey()
+            pin.release_hotkey = self._usable_hotkey("clickthrough")
         self._update_tooltips()
 
     def announce_hotkey_failures(self) -> None:
@@ -6139,6 +6167,8 @@ class MainToolbar(QWidget):
             elif btn is self.btn_reopen and no_recent:
                 lines.append("다시 열 핀이 없어요. 핀을 닫으면 다시 열 수 있어요.")
             btn.setToolTip("\n".join(lines))
+        keys = [(name, self._usable_hotkey(mode)) for mode, _btn, name, _text in hk_tips[:4]]
+        self.preview.set_hotkeys([(name, hotkey_label(key)) for name, key in keys if key])
 
     def _has_tool_target(self) -> bool:
         img = getattr(self, "_cur_img", None)
@@ -6281,13 +6311,15 @@ class MainToolbar(QWidget):
         self._act_toggle = m.addAction(
             "창 숨기기" if self.isVisible() else "창 열기", self._toggle_window)
         m.addSeparator()
-        m.addAction("영역 지정", lambda: self.capture("region"))
-        m.addAction("창 캡처", lambda: self.capture("window"))
-        m.addAction("전체 화면", lambda: self.capture("full"))
-        m.addAction("핀 고정", lambda: self.capture("pin"))
+        self._act_hotkeys = {                   # 이름 옆에 지금 단축키를 적는다 (_sync_tray_labels)
+            "region": m.addAction("영역 지정", lambda: self.capture("region")),
+            "window": m.addAction("창 캡처", lambda: self.capture("window")),
+            "full": m.addAction("전체 화면", lambda: self.capture("full")),
+            "pin": m.addAction("핀 고정", lambda: self.capture("pin")),
+        }
         m.addSeparator()
-        self._act_reopen = m.addAction("최근 핀 다시 열기", self.reopen_recent_pin)
-        self._act_release_ct = m.addAction("클릭 통과 해제", self.clear_click_through)
+        self._act_hotkeys["reopen_pin"] = m.addAction("최근 핀 다시 열기", self.reopen_recent_pin)
+        self._act_hotkeys["clickthrough"] = m.addAction("클릭 통과 해제", self.clear_click_through)
         m.addSeparator()
         m.addAction("빠른 안내", self.show_welcome)
         m.addAction("설정", self.open_settings)
@@ -6300,8 +6332,10 @@ class MainToolbar(QWidget):
         return m
 
     def _sync_tray_labels(self):
-        if getattr(self, "_act_toggle", None) is not None:
-            self._act_toggle.setText("창 숨기기" if self.isVisible() else "창 열기")
+        self._act_toggle.setText("창 숨기기" if self.isVisible() else "창 열기")
+        for mode, action in self._act_hotkeys.items():
+            name, key = action.text().split("\t")[0], self._usable_hotkey(mode)
+            action.setText(f"{name}\t{hotkey_label(key)}" if key else name)      # \t 뒤는 메뉴의 오른쪽 끝에 나온다
 
     def _build_tray(self):
         self._tray = QSystemTrayIcon(make_app_icon(), self)
@@ -6335,7 +6369,8 @@ class MainToolbar(QWidget):
                 self._toast_shown = True
                 self._tray.showMessage(
                     APP_NAME,
-                    "트레이에서 계속 실행 중이에요. 단축키도 그대로 동작하고, 끝내려면 트레이 아이콘을 우클릭한 뒤 종료를 눌러 주세요.",
+                    "트레이에서 계속 실행 중이에요. 단축키도 그대로 동작해요. 끝내려면 트레이 아이콘을 우클릭한 뒤 종료를 눌러 주세요. "
+                    "아이콘이 안 보이면 작업 표시줄 오른쪽의 ^ 안에 있어요.",
                     QSystemTrayIcon.MessageIcon.Information, 3000)
         else:
             self.quit_app()
@@ -6784,7 +6819,7 @@ class MainToolbar(QWidget):
         text = ("보안 프로그램 때문에 캡처가 막혔을 수 있어요.\n\n"
                 "화면이 거의 전부 검은색으로만 캡처되고 있어요.\n\n"
                 "정부24·홈택스·은행 같은 사이트의 전자문서 뷰어나 보안 프로그램이 '화면 캡처 방지' 기능을 "
-                "켜 두면 이렇게 됩니다. 이 기능은 실행 중인 다른 프로그램에도 들어가기 때문에 "
+                "켜 두면 이렇게 돼요. 이 기능은 실행 중인 다른 프로그램에도 들어가기 때문에 "
                 "다른 캡처 프로그램도 검게 찍힐 수 있어요.\n\n"
                 "해결 방법\n"
                 "  1. 열려 있는 전자문서 보기 창(예: 정부24 '전자문서 전용 Viewer')을 닫고 다시 캡처해 보세요.\n"
@@ -6879,7 +6914,7 @@ class MainToolbar(QWidget):
         if dpr is None:
             dpr = scr.devicePixelRatio() if scr is not None else 1.0
         pin = PinWindow(img, dpr=dpr)
-        pin.release_hotkey = self._release_hotkey()
+        pin.release_hotkey = self._usable_hotkey("clickthrough")
         pin.on_eyedropper = lambda: self.start_inspect("eyedropper")
         pin.on_ruler = lambda: self.start_inspect("ruler")
         pin.on_activated = lambda p=pin: self._note_front_pin(p)
@@ -7015,7 +7050,9 @@ class MainToolbar(QWidget):
         n = len(rows)
         self.b_remove.setText(f"목록에서 제거 ({n})" if n > 1 else "목록에서 제거")
         if e is None or not rows:
-            self.info.setText("아직 캡처가 없어요. 위쪽 버튼이나 단축키로 화면을 찍어 보세요.")
+            self.info.setText("아직 캡처가 없어요   ·   " + (
+                f"저장 폴더: {self.cfg['save_dir']}" if self.cfg.get("autosave")
+                else "찍어도 파일로 저장하지 않아요. 설정에서 바꿀 수 있어요."))
             self._sync_pin_tools()
             return
         if n > 1:
@@ -7026,7 +7063,7 @@ class MainToolbar(QWidget):
         img = getattr(self, "_cur_img", None)
         where = e.path if e.path else "저장하지 않은 캡처 (메모리에만 있어요)"
         if img is None:
-            self.info.setText(f"(이미지를 읽을 수 없음)   ·   {where}")
+            self.info.setText(f"이미지를 읽을 수 없어요   ·   {where}")
         else:
             self.info.setText(f"{img.width()}×{img.height()} px   ·   {where}")
         self._sync_pin_tools()
@@ -7163,6 +7200,7 @@ class MainToolbar(QWidget):
             save_config(self.cfg)
             self._recent.set_limit(self.cfg.get("recent_pin_limit", 10))
             self._restart_hotkeys()
+            self._refresh_info()                # 저장 폴더가 적혀 있을 수 있다
             self.announce_hotkey_failures()
 
 

@@ -65,7 +65,8 @@ def test_the_window_gets_wider_for_a_wide_font(pc, opened):
     assert area.horizontalScrollBar().maximum() == 0 and area.verticalScrollBar().maximum() == 0
 
 
-def test_enter_still_presses_the_button_at_the_bottom(pc, opened):
+def test_enter_still_presses_the_button_at_the_bottom(pc, opened, monkeypatch):
+    monkeypatch.setattr(pc, "open_doc", lambda *_: pytest.fail("not this button"))
     for name in ("guide", "settings"):
         dialog = opened(672, lambda: WINDOWS[name](pc))
         QTest.keyClick(dialog, Qt.Key.Key_Return)

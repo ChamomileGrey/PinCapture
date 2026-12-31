@@ -1,8 +1,9 @@
 """v0.7.0 UI: welcome guide, About dialog, Ko-fi link, hotkey labels, config compatibility."""
 import json
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 
 from conftest import spin
 
@@ -76,6 +77,19 @@ def test_welcome_lists_hotkeys_and_pin_usage(pc):
     dlg.close()
 
 
+def test_the_guide_opens_the_manual(pc, monkeypatch, tmp_path):
+    opened, told = [], []
+    monkeypatch.setattr(pc.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
+    monkeypatch.setattr(QMessageBox, "information", lambda _parent, _title, text: told.append(text))
+    dlg = pc.WelcomeDialog(pc.DEFAULTS)
+    button = next(b for b in dlg.findChildren(QPushButton) if b.text() == "자세한 사용법")
+    button.click()
+    assert [path.name for path in opened] == ["사용법.txt"] and opened[0].is_file() and not told
+    monkeypatch.setattr(pc, "app_dir", lambda: tmp_path)
+    button.click()
+    assert len(opened) == 1 and str(tmp_path / "사용법.txt") in told[0], "it is gone, so say where it should be"
+
+
 def test_about_has_brand_license_and_kofi(pc, monkeypatch):
     opened = []
 
@@ -120,6 +134,56 @@ def test_tray_menu_groups_and_donate(pc, toolbar, monkeypatch):
             act.trigger()
     assert opened == [pc.KOFI_URL]
     menu.close()
+
+
+def test_tray_menu_shows_the_hotkeys_as_they_are_now(pc, toolbar):
+    menu = toolbar._tray_menu()
+
+    def names():
+        menu.aboutToShow.emit()
+        return [a.text() for a in menu.actions()]
+    assert "영역 지정" in names() and "클릭 통과 해제" in names(), "none is set"
+    toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"], pin="<f9>")
+    toolbar.hotkeys.failed = {"window": "다른 프로그램이나 Windows가 이미 쓰고 있어요"}
+    assert {"영역 지정\tCtrl+Alt+A", "핀 고정\tF9", "최근 핀 다시 열기\tCtrl+Alt+R",
+            "클릭 통과 해제\tCtrl+Alt+X"} <= set(names())
+    assert "창 캡처" in names(), "one that does not work is not shown"
+    assert names() == names(), "opening the menu again adds nothing"
+
+
+def test_the_first_screen_shows_the_hotkeys_that_work(pc, toolbar):
+    assert toolbar.preview._no_image == pc.PreviewPane.NO_CAPTURES and toolbar.preview._hotkeys == []
+    toolbar.cfg["hotkeys"] = dict(pc.DEFAULTS["hotkeys"], full="")
+    toolbar.hotkeys.failed = {"window": "다른 프로그램이나 Windows가 이미 쓰고 있어요"}
+    toolbar._update_tooltips()
+    assert toolbar.preview._hotkeys == [("영역 지정", "Ctrl+Alt+A"), ("핀 고정", "Ctrl+Alt+Q")]
+
+
+def test_the_first_screen_shows_where_captures_go(pc, toolbar, tmp_path):
+    assert toolbar.cfg["save_dir"] in toolbar.info.text()
+
+    def save(autosave):
+        settings = QApplication.activeModalWidget()
+        settings.ed_dir.setText(str(tmp_path / "다른 폴더"))
+        settings.ck_autosave.setChecked(autosave)
+        settings._accept()
+    QTimer.singleShot(0, lambda: save(True))
+    toolbar.open_settings()
+    assert str(tmp_path / "다른 폴더") in toolbar.info.text()
+    QTimer.singleShot(0, lambda: save(False))
+    toolbar.open_settings()
+    assert "다른 폴더" not in toolbar.info.text() and "저장하지 않아요" in toolbar.info.text()
+
+
+def test_an_error_says_whether_the_app_still_runs(pc, monkeypatch):
+    shown = []
+    monkeypatch.setattr(pc, "_msgbox", lambda title, text: shown.append(text))
+    error = (RuntimeError, RuntimeError("broken"), None)
+    pc._excepthook(*error)                                           # while it starts: that is the end of it
+    QTimer.singleShot(0, lambda: pc._excepthook(*error))             # later, from a button or a timer
+    spin(20)
+    assert "켜지 못했어요" in shown[0] and "계속 켜져 있어요" in shown[1]
+    assert all("broken" in text and str(pc.LOG_PATH) in text for text in shown)
 
 
 def test_tooltips_follow_hotkeys(pc, toolbar):
