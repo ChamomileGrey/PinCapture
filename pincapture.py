@@ -293,8 +293,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView,
-    QGridLayout, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox,
-    QSplitter, QSystemTrayIcon, QToolButton, QToolTip, QVBoxLayout, QWidget, QProgressDialog,
+    QGridLayout, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox,
+    QSplitter, QStyle, QSystemTrayIcon, QToolButton, QToolTip, QVBoxLayout, QWidget, QProgressDialog,
 )
 
 def _singleton_name() -> str:
@@ -511,7 +511,63 @@ def _polish_dialog(dlg: QDialog) -> None:
             background: {ACCENT}; color: white; border: 1px solid {ACCENT_DARK}; font-weight: 600;
         }}
         QPushButton#primary:hover {{ background: {ACCENT_DARK}; }}
+        QScrollArea, QScrollArea > QWidget > QWidget {{ background: white; }}
     """)
+
+
+class ScrollDialog(QDialog):
+    """글이 잘리지 않는 높이로 여는 창. 화면보다 길면 내용(body)만 스크롤하고, 단추 줄(bottom)은 늘 화면 안에 있다.
+    보통의 QDialog 는 화면의 2/3 높이로 열리면서 줄바꿈한 글을 자르고, 더 줄이지 못하면 단추가 화면 밖으로 나간다."""
+
+    def __init__(self, title: str, width: int, margins: "tuple[int, int, int, int]", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setWindowIcon(make_app_icon())
+        self.setMinimumWidth(width)
+        _polish_dialog(self)
+        left, top, right, bottom = margins
+        page = QWidget()
+        self.body = QVBoxLayout(page)
+        self.body.setContentsMargins(left, top, right, 0)
+        self._area = QScrollArea()
+        self._area.setWidget(page)
+        self._area.setWidgetResizable(True)
+        self._area.setFrameShape(QFrame.Shape.NoFrame)
+        self.bottom = QHBoxLayout()
+        self.bottom.setContentsMargins(left, 10, right, bottom)
+        self.bottom.addStretch(1)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._area, 1)
+        outer.addLayout(self.bottom)
+
+    def showEvent(self, e):
+        if not e.spontaneous():
+            self._fit()
+        super().showEvent(e)                    # 정한 크기로 화면 가운데에 놓는다
+
+    def _fit(self):
+        self.ensurePolished()                   # 글꼴과 안쪽 여백이 정해져야 높이를 안다
+        for w in self._area.findChildren(QWidget):
+            if isinstance(w, (QComboBox, QSpinBox)):
+                w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                w.installEventFilter(self)
+        parent = self.parentWidget()
+        screen = (parent.screen() if parent else QGuiApplication.screenAt(QCursor.pos())) or self.screen()
+        free = screen.availableGeometry().height() - 40     # 제목 줄
+        width = max(self.minimumWidth(), self.body.totalMinimumSize().width())
+        height = self.body.totalHeightForWidth(width) + self.bottom.sizeHint().height()
+        # 스크롤 막대의 폭은 늘 더해 둔다. 막대 때문에 글이 좁아지면 줄이 늘어서, 자리가 있어도 막대가 남는다
+        bar = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        self.resize(width + bar, min(height, free))
+
+    def eventFilter(self, obj, e):
+        """스크롤하다가 마우스가 지나간 칸의 값이 바뀌지 않게, 눌러서 고른 칸만 휠을 받는다."""
+        if e.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            e.ignore()                          # 스크롤 영역으로 넘어간다
+            return True
+        return super().eventFilter(obj, e)
 
 
 # ---------------------------------------------------------------------------
@@ -5265,6 +5321,51 @@ def create_shortcut(where: str) -> "tuple[bool, str]":
     return True, f"{made}에 '핀캡처' 바로가기를 만들었어요.{note}"
 
 
+# Windows 설정이나 작업 관리자에서 끈 시작 프로그램이 적히는 곳. 값 이름은 바로가기의 파일 이름이다.
+# 첫 바이트가 홀수면 꺼 둔 것이고, 값이 없으면 켜 둔 것이다. (Microsoft 문서에는 없는 형식)
+_STARTUP_OFF_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
+
+
+def startup_enabled() -> bool:
+    """Windows 를 켜면 핀캡처도 켜지는지. 바로가기가 있어도 Windows 설정에서 꺼 두었으면 켜지지 않는다."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        if not (_special_folder("Startup") / "핀캡처.lnk").exists():
+            return False
+    except OSError as e:
+        print(f"[startup] {e}")
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _STARTUP_OFF_KEY) as key:
+            mark, _kind = winreg.QueryValueEx(key, "핀캡처.lnk")
+    except OSError:
+        return True                             # 꺼 둔 적이 없다
+    return not (isinstance(mark, bytes) and mark and mark[0] & 1)
+
+
+def set_startup(on: bool) -> "tuple[bool, str]":
+    """자동 실행을 켜거나 끈다. 끌 때는 시작 프로그램 바로가기만 지운다. 시작 메뉴 것은 작업 표시줄 고정에 쓰인다."""
+    try:
+        if on:
+            ok, message = create_shortcut("Startup")
+            if not ok:
+                return False, message
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _STARTUP_OFF_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.DeleteValue(key, "핀캡처.lnk")
+            except FileNotFoundError:
+                pass                            # 꺼 둔 적이 없다
+        else:
+            (_special_folder("Startup") / "핀캡처.lnk").unlink(missing_ok=True)
+    except OSError as e:
+        print(f"[startup] {e}")
+        return False, f"자동 실행을 {'켜지' if on else '끄지'} 못했어요.\n{e.strerror or e}"
+    return True, ""
+
+
 # ---------------------------------------------------------------------------
 # 빠른 안내 / 정보
 # ---------------------------------------------------------------------------
@@ -5293,17 +5394,12 @@ def _warning(text: str) -> QLabel:
     return lab
 
 
-class WelcomeDialog(QDialog):
+class WelcomeDialog(ScrollDialog):
     """단축키와 핀 사용법. 첫 실행에 한 번, 그 뒤엔 메뉴에서만 연다."""
 
     def __init__(self, cfg: dict, parent=None, hotkey_failed: "dict | None" = None):
-        super().__init__(parent)
-        self.setWindowTitle(f"{APP_NAME} 빠른 안내")
-        self.setWindowIcon(make_app_icon())
-        self.setMinimumWidth(520)
-        _polish_dialog(self)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(22, 18, 22, 16)
+        super().__init__(f"{APP_NAME} 빠른 안내", 560, (22, 18, 22, 16), parent)
+        v = self.body
         v.setSpacing(10)
 
         title = QLabel("핀캡처에 오신 것을 환영해요")
@@ -5349,23 +5445,15 @@ class WelcomeDialog(QDialog):
         btn.setObjectName("primary")
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.clicked.connect(self.accept)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(btn)
-        v.addLayout(row)
+        self.bottom.addWidget(btn)
 
 
-class AboutDialog(QDialog):
+class AboutDialog(ScrollDialog):
     """버전, 브랜드, 라이선스 요약, 서드파티 고지, 후원."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"{APP_NAME} 정보")
-        self.setWindowIcon(make_app_icon())
-        self.setMinimumWidth(460)
-        _polish_dialog(self)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(22, 18, 22, 16)
+        super().__init__(f"{APP_NAME} 정보", 480, (22, 18, 22, 16), parent)
+        v = self.body
         v.setSpacing(10)
 
         head = QHBoxLayout()
@@ -5412,10 +5500,7 @@ class AboutDialog(QDialog):
 
         close = QPushButton("닫기")
         close.clicked.connect(self.accept)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(close)
-        v.addLayout(row)
+        self.bottom.addWidget(close)
 
     def _open_notices(self):
         path = third_party_notices_path()
@@ -5430,19 +5515,14 @@ class AboutDialog(QDialog):
 # ---------------------------------------------------------------------------
 # 설정 창
 # ---------------------------------------------------------------------------
-class SettingsDialog(QDialog):
+class SettingsDialog(ScrollDialog):
     def __init__(self, cfg: dict, hotkey_ok: bool, parent=None, hotkey_failed: "dict | None" = None,
                  hotkey_shared: "list | None" = None):
         """hotkey_failed 는 HotkeyManager.failed. 어느 단축키가 왜 안 되는지 적고 그 칸에 테두리를 두른다.
         hotkey_shared 는 HotkeyManager.shared. 다른 프로그램과 겹치지만 먼저 받고 있는 단축키를 적는다."""
-        super().__init__(parent)
-        self.setWindowTitle(f"{APP_NAME} 설정")
-        self.setWindowIcon(make_app_icon())
-        self.setMinimumWidth(760)
-        _polish_dialog(self)
+        super().__init__(f"{APP_NAME} 설정", 760, (16, 14, 16, 12), parent)
         self._cfg = cfg
-        v = QVBoxLayout(self)
-        v.setContentsMargins(16, 14, 16, 12)
+        v = self.body
         v.setSpacing(8)
 
         intro = _muted("저장 위치, 캡처한 뒤의 동작, 전역 단축키를 바꿔요. 확인을 눌러야 저장돼요.")
@@ -5483,23 +5563,22 @@ class SettingsDialog(QDialog):
         f1.addRow("JPG 품질", self.sp_quality)
         left.addWidget(g1)
 
-        g_sc = QGroupBox("바로가기")
+        g_sc = QGroupBox("시작과 바로가기")
         sc = QVBoxLayout(g_sc)
-        sc.addWidget(_muted("Windows 바탕화면, 시작 메뉴, 로그인할 때 자동 실행을 등록해요."))
+        self._startup = startup_enabled()
+        self.ck_startup = QCheckBox("Windows를 켜면 트레이에서 자동으로 시작해요")
+        self.ck_startup.setChecked(self._startup)
+        self.ck_startup.setToolTip("로그인하면 창 없이 켜져서 단축키를 바로 쓸 수 있어요.")
         btn_desktop = QPushButton("바탕화면 아이콘 만들기")
-        btn_startup = QPushButton("부팅 시 자동 실행 등록")
         btn_desktop.setToolTip("바탕화면과 시작 메뉴에 핀캡처 바로가기를 만들어요.")
-        btn_startup.setToolTip("Windows에 로그인할 때 창 없이 트레이로 시작하게 등록해요.")
         btn_desktop.clicked.connect(lambda: self._make_shortcut("Desktop"))
-        btn_startup.clicked.connect(lambda: self._make_shortcut("Startup"))
-        if not IS_WINDOWS:
-            btn_desktop.setEnabled(False)
-            btn_startup.setEnabled(False)
-            btn_desktop.setToolTip("Windows에서만 만들 수 있어요.")
-            btn_startup.setToolTip("Windows에서만 만들 수 있어요.")
-        sc.addWidget(btn_desktop)
-        sc.addWidget(btn_startup)
+        for w in (self.ck_startup, btn_desktop):
+            if not IS_WINDOWS:
+                w.setEnabled(False)
+                w.setToolTip("Windows에서만 쓸 수 있어요.")
+            sc.addWidget(w)
         left.addWidget(g_sc)
+        left.addStretch(1)
 
         g_math = QGroupBox("수식")
         math_lay = QVBoxLayout(g_math)
@@ -5510,8 +5589,6 @@ class SettingsDialog(QDialog):
         math_lay.addWidget(self.lbl_math)
         math_lay.addWidget(self.btn_math_remove)
         self._refresh_math_row()
-        left.addWidget(g_math)
-        left.addStretch(1)
 
         g2 = QGroupBox("캡처할 때")
         v2 = QVBoxLayout(g2)
@@ -5548,6 +5625,8 @@ class SettingsDialog(QDialog):
         recent_row.addStretch(1)
         v2.addLayout(recent_row)
         right.addWidget(g2)
+        right.addWidget(g_math)
+        right.addStretch(1)
 
         cols.addLayout(left, 1)
         cols.addLayout(right, 1)
@@ -5603,7 +5682,7 @@ class SettingsDialog(QDialog):
             cancel_btn.setText("취소")
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
-        v.addWidget(bb)
+        self.bottom.addWidget(bb)
 
     def _refresh_math_row(self):
         if math_component_present():
@@ -5665,6 +5744,13 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "단축키 겹침",
                                 f"'{clash}' 가 두 기능에 겹쳐요. 서로 다르게 정해 주세요.")
             return
+        if self.ck_startup.isChecked() != self._startup:
+            ok, message = set_startup(self.ck_startup.isChecked())
+            if not ok:
+                self._startup = startup_enabled()
+                self.ck_startup.setChecked(self._startup)
+                QMessageBox.warning(self, "자동 실행", message)
+                return
         c = self._cfg
         c["save_dir"] = self.ed_dir.text().strip() or _default_save_dir()
         c["filename_prefix"] = self.ed_prefix.text().strip() or "캡처"
@@ -7126,15 +7212,10 @@ def run_selftest() -> int:
     # 2) 설정 창
     dlg = SettingsDialog(cfg, hotkey_ok=tb.hotkeys.available, hotkey_failed=tb.hotkeys.failed,
                          hotkey_shared=tb.hotkeys.shared)
-    dlg.adjustSize()
     grab(dlg, "settings")
 
-    welcome = WelcomeDialog(cfg, hotkey_failed=tb.hotkeys.failed)
-    welcome.adjustSize()
-    grab(welcome, "welcome")
-    about = AboutDialog()
-    about.adjustSize()
-    grab(about, "about")
+    grab(WelcomeDialog(cfg, hotkey_failed=tb.hotkeys.failed), "welcome")
+    grab(AboutDialog(), "about")
 
     # 3) 핀 창 (그라데이션 더미 이미지)
     img = QImage(420, 260, QImage.Format.Format_RGB32)

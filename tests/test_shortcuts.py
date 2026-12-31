@@ -1,4 +1,4 @@
-"""The shortcuts (.lnk) that the two buttons in the settings make. Here they go to a temporary folder.
+"""The shortcuts (.lnk) that the settings make, and starting with Windows. Here they go to a temporary folder.
 
 Created: 2026-12-30 by Claude Code
 """
@@ -76,6 +76,59 @@ def test_a_shortcut_that_cannot_be_made(pc, places):
     assert not ok
     what, why = message.splitlines()
     assert what == "바탕화면에 바로가기를 만들지 못했어요." and why
+
+
+@pytest.fixture
+def turned_off(pc, monkeypatch):
+    """Stands in for the place where Windows notes what was turned off in its own settings. Takes the bytes to note."""
+    import winreg
+    path = f"Software\\PinCapture-test-{uuid.uuid4()}"
+    monkeypatch.setattr(pc, "_STARTUP_OFF_KEY", path)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
+        yield lambda note: winreg.SetValueEx(key, "핀캡처.lnk", 0, winreg.REG_BINARY, note)
+    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+
+
+def test_starting_with_windows_on_and_off(pc, places, turned_off):
+    startup, programs = places / "Startup" / "핀캡처.lnk", places / "Programs" / "핀캡처.lnk"
+    assert not pc.startup_enabled()
+    assert pc.set_startup(True) == (True, "")
+    assert pc.startup_enabled() and startup.is_file() and programs.is_file()
+    assert _read(pc, startup)[1].endswith("--tray")
+
+    assert pc.set_startup(False) == (True, "")
+    assert not pc.startup_enabled() and not startup.exists()
+    assert programs.is_file(), "the taskbar needs the one in the start menu"
+    assert pc.set_startup(False) == (True, ""), "it was off already"
+
+
+def test_starting_with_windows_was_turned_off_in_windows(pc, places, turned_off):
+    """Task Manager and the settings of Windows leave the shortcut, and note next to it that it is off."""
+    pc.set_startup(True)
+    for note, on in ((b"\x03\0\0\0" + b"\1" * 8, False), (b"\x07\0\0\0" + b"\1" * 8, False),
+                     (b"\x02" + b"\0" * 11, True), (b"\x06" + b"\0" * 11, True), (b"", True)):
+        turned_off(note)
+        assert pc.startup_enabled() is on, note
+
+    turned_off(b"\x03\0\0\0" + b"\1" * 8)
+    assert pc.set_startup(True) == (True, "") and pc.startup_enabled(), "asked for in the app, so it really is on"
+
+
+def test_starting_with_windows_cannot_be_changed(pc, places, turned_off, monkeypatch):
+    (places / "Startup" / "핀캡처.lnk").mkdir()                      # cannot be deleted as a file
+    ok, message = pc.set_startup(False)
+    assert not ok
+    what, why = message.splitlines()
+    assert what == "자동 실행을 끄지 못했어요." and why
+    shutil.rmtree(places / "Startup")
+    ok, message = pc.set_startup(True)
+    assert not ok and message.startswith("시작 프로그램에 바로가기를 만들지 못했어요.\n")
+
+    def no_folder(_name):
+        raise ctypes.WinError(-2147024893)                           # it is on a drive that is not there
+    monkeypatch.setattr(pc, "_special_folder", no_folder)
+    assert not pc.startup_enabled()
+    assert not pc.set_startup(True)[0] and not pc.set_startup(False)[0]
 
 
 def test_the_real_folders_are_there(pc):

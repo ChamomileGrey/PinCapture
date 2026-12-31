@@ -24,8 +24,8 @@
 | 7. 보관함 | `HistoryEntry`, `PreviewPane` | 캡처 기록 1건, 큰 미리보기 |
 | 8. 전역 단축키 | `_HotkeyWindow`, `_HotkeyHook`, `_HotkeyFilter`, `HotkeyManager` | Win32 `RegisterHotKey` 등록, `WM_HOTKEY` 받기, 겹친 조합 먼저 받기 |
 | 9. 작업 표시줄 식별 | `set_window_taskbar_identity`, `write_shortcut`, `force_foreground` | AppUserModelID·재실행 정보, `.lnk` 파일 쓰기, 창 전경 전환 |
-| 10. 바로가기 | `create_shortcut` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk` |
-| 11. 설정 창 | `SettingsDialog` | 설정 편집 |
+| 10. 바로가기 | `create_shortcut`, `startup_enabled`, `set_startup` | 바탕화면·시작 프로그램·시작 메뉴 `.lnk`, 자동 실행 켜고 끄기 |
+| 11. 설정 창 | `ScrollDialog`, `SettingsDialog` | 설정 편집 |
 | 12. 메인 창 | `ToolButton`, `MainToolbar` | UI, 트레이, 중복 실행 수신, 캡처 파이프라인, 보관함, 종료 |
 | 13. 자가 점검 | `run_selftest` | `--selftest`: 창들을 PNG 로 렌더링 |
 | 14. 종료 요청 | `_send_quit_to_running` | `--quit`: 실행 중인 인스턴스 종료 |
@@ -254,15 +254,23 @@ Qt 플랫폼이 `windows` 가 아니면(offscreen 등) 바로 `False` — `winId
 - `Desktop`/`Startup` 을 만들 때 `Programs`(시작 메뉴)도 함께 갱신 — Windows 가 작업 표시줄 고정 때 AppID 가 같은 시작 메뉴 바로가기를 찾기 때문.
 - 결과는 `(성공 여부, 메시지)`. 못 만들었으면 메시지 둘째 줄이 Windows 의 오류 문장이다.
 
+자동 실행은 시작 프로그램 폴더의 `핀캡처.lnk` 가 있는지로 정해진다. 설정 파일에는 적지 않는다.
+
+- Windows 설정과 작업 관리자는 바로가기를 두고 `HKCU\…\Explorer\StartupApproved\StartupFolder`(`_STARTUP_OFF_KEY`)의 `핀캡처.lnk` 값에 표시한다. 첫 바이트가 홀수면 꺼 둔 것이고 값이 없으면 켜 둔 것이다. Microsoft 문서에는 없는 형식이라, 읽을 수 없으면 켜 둔 것으로 본다.
+- `startup_enabled()`: 바로가기가 있고 꺼 둔 표시가 없으면 참.
+- `set_startup(on)`: 켤 때는 `create_shortcut("Startup")` 뒤에 꺼 둔 표시를 지운다. 끌 때는 시작 프로그램 것만 지운다. 결과는 `(성공 여부, 메시지)`.
+- 설치 프로그램은 업데이트할 때 자동 실행 칸을 지금 상태로 맞춘다(`PinCapture.iss` 의 `CurPageChanged`). Inno Setup 은 지난번 선택을 기억하므로, 그대로 두면 앱에서 끈 것이 다시 켜진다.
+
 ---
 
 ## 11. 설정 창: `SettingsDialog` / 안내·정보
 
+- `ScrollDialog`: 아래 세 창의 뼈대. 내용(`body`)은 스크롤 영역에 있고 단추 줄(`bottom`)은 그 밖에 있어 늘 보인다. 열릴 때 `_fit()` 이 글이 잘리지 않는 높이를 재고, 화면보다 길면 화면에 맞춘다. 그냥 두면 화면이 낮은 노트북에서 단추가 화면 밖으로 나간다. 스크롤하다가 지나간 칸의 값이 바뀌지 않게, 눌러서 고른 `QComboBox`·`QSpinBox` 만 휠을 받는다.
 - `WelcomeDialog(cfg, hotkey_failed=…)`: 단축키(`hotkey_label` 로 `Ctrl+Alt+A` 처럼 표시)와 핀 사용법. 쓸 수 없는 단축키가 있으면 그 위에 이유를 적는다. 후원 버튼은 없다.
 - `AboutDialog`: 버전, `APP_PUBLISHER` / `APP_PUBLISHER_EN`, 라이선스 요약, `third_party_notices_path()` 열기, `open_kofi()` (`KOFI_URL` = `https://ko-fi.com/chamomilegrey`).
 - `prepare_config()` / `should_auto_welcome()`: 첫 실행에만 안내를 자동으로 연다. `--tray` 이고 트레이가 있으면 열지 않는다.
-- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed, hotkey_shared)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1), 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다, 겹치지만 먼저 받는 단축키).
-- `_accept()`: `normalize_hotkey` 로 단축키를 검사하고 설정 파일 표기로 맞춤 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로.
+- `SettingsDialog(cfg, hotkey_ok, parent, hotkey_failed, hotkey_shared)`: 왼쪽 "저장"(폴더·접두어·형식·JPG 품질)과 "시작과 바로가기", 오른쪽 "캡처할 때"(체크박스 7개, 키와 1:1)와 "수식", 아래 "전역 단축키"(모드별 입력칸, 기본값 복원, 쓸 수 없는 단축키와 이유 — 그 칸은 테두리가 붉다, 겹치지만 먼저 받는 단축키).
+- `_accept()`: `normalize_hotkey` 로 단축키를 검사하고 설정 파일 표기로 맞춤 → 통과하면 **`cfg` 사전을 그 자리에서 수정**하고 `accept()`. 취소하면 `cfg` 는 그대로. 자동 실행은 칸이 바뀌었을 때만 `set_startup` 을 부르고, 안 되면 이유를 보여 주고 창을 닫지 않는다.
 - 저장과 단축키 재등록은 호출한 쪽(`MainToolbar.open_settings`)이 한다.
 
 ---
