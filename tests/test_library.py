@@ -146,32 +146,38 @@ def test_a_capture_taken_while_the_menu_is_open_is_left_alone(library, menu, mon
 def _answer(*answers):
     """Type each answer into the next dialog that asks for a name, and press Enter. None presses Esc.
 
-    Returns the names that the dialogs opened with. They are selected, so that typing replaces them."""
+    Returns the names that the dialogs opened with. They are selected, so that typing replaces them.
+    A dialog too many is closed, and is in that list as well."""
     asked = []
 
     def next_dialog():
         dialog = QApplication.activeModalWidget()
+        if dialog is None:
+            return
+        QTimer.singleShot(0, next_dialog)
         field = dialog.findChild(QLineEdit)
+        asked.append(field and field.text())
+        answer = answers[len(asked) - 1] if field and len(asked) <= len(answers) else None
+        if answer is None:
+            QTest.keyClick(dialog, Qt.Key.Key_Escape)
+            return
         assert field.selectedText() == field.text()
-        asked.append(field.text())
-        answer = answers[len(asked) - 1]
-        if len(asked) < len(answers):
-            QTimer.singleShot(0, next_dialog)
-        QTest.keyClicks(field, answer or "")
-        QTest.keyClick(dialog, Qt.Key.Key_Escape if answer is None else Qt.Key.Key_Return)
+        QTest.keyClicks(field, answer)
+        QTest.keyClick(dialog, Qt.Key.Key_Return)
     QTimer.singleShot(0, next_dialog)
     return asked
 
 
 def test_a_new_name(library):
     library._select_only(2)
-    asked = _answer("figure 1")
+    name = "figure 1 of the second measurement"
+    asked = _answer(name)
     QTest.keyClick(library.listw, Qt.Key.Key_F2)
     assert asked == ["green"]
-    assert _files(library) == ["blue.png", "figure 1.png", "red.png"]
-    assert _shown(library) == [None, "red.png", "figure 1.png", "blue.png"]
-    assert library.listw.item(2).text().startswith("figure 1\n")
-    assert "figure 1.png" in library.info.text()
+    assert _files(library) == ["blue.png", f"{name}.png", "red.png"]
+    assert _shown(library) == [None, "red.png", f"{name}.png", "blue.png"]
+    assert library.listw.item(2).text().startswith(f"{name}\n") and f"{name}.png" in library.info.text()
+    assert abs(_middle(library, 2).x() - _middle(library, 1).x()) <= 1       # it is wider now, and still in the middle
     assert library.history[2].full_image().pixelColor(5, 5) == QColor("green")
 
 
@@ -180,9 +186,9 @@ def test_a_new_name(library):
     (" ", "red.png"), ("red", "red.png"), (None, "red.png")])
 def test_what_can_be_typed_as_a_name(library, typed, name):
     library._select_only(1)
-    _answer(typed)
+    asked = _answer(typed)
     library._rename_selected()
-    assert _files(library) == sorted(["blue.png", "green.png", name])
+    assert asked == ["red"] and _files(library) == sorted(["blue.png", "green.png", name])
     assert _shown(library)[1] == name
 
 
@@ -207,6 +213,13 @@ def test_a_name_that_the_disk_refuses(pc, library, name):
     assert _files(library) == ["blue.png", "green.png", "red.png"]
 
 
+def test_the_same_name_changes_nothing(pc, library, monkeypatch):
+    monkeypatch.setattr(pc, "rename_file", lambda old, name: pytest.fail(name))
+    library._select_only(1)
+    _answer("red")
+    library._rename_selected()
+
+
 def test_a_capture_taken_while_the_name_is_asked(library):
     """The rows move down by one then."""
     library._select_only(1)
@@ -214,6 +227,15 @@ def test_a_capture_taken_while_the_name_is_asked(library):
     _answer("renamed")
     library._rename_selected()
     assert _shown(library)[1:] == [None, "renamed.png", "green.png", "blue.png"]
+
+
+def test_a_capture_that_leaves_the_list_while_the_name_is_asked(library):
+    """A new one pushes the last one out of a full list."""
+    library._select_only(3)
+    QTimer.singleShot(0, lambda: library._take_off_list(library.history[3:]))
+    _answer("renamed")
+    library._rename_selected()
+    assert _files(library) == ["green.png", "red.png", "renamed.png"] and _shown(library) == [None, "red.png", "green.png"]
 
 
 @pytest.mark.parametrize("rows", [[0], [1, 2]])
@@ -267,7 +289,7 @@ def test_to_the_recycle_bin(library, recycled):
     assert [QImage(str(file)).pixelColor(5, 5).name() for file in recycled] == ["#ff0000", "#0000ff"]
     assert _files(library) == ["green.png"]
     assert _shown(library) == [None, "green.png"] and library._selected_rows() == [1]
-    assert library._notice_toast.label.text().startswith("2개를 휴지통으로 보냈어요.")
+    assert library._notice_toast.label.text() == "2개를 휴지통으로 보냈어요. Windows 휴지통에서 되살릴 수 있어요."
 
 
 def test_a_file_that_cannot_go_to_the_recycle_bin(pc, library, recycled, monkeypatch):
@@ -355,11 +377,11 @@ def drags(pc, monkeypatch):
 NEARLY_STILL, ANOTHER_PROGRAM = QPoint(3, 0), QPoint(-600, 0)
 
 
-def _drag(widget, spot, way=ANOTHER_PROGRAM):
-    _mouse(QTest.mousePress, widget, spot, LEFT, NO_KEYS)
+def _drag(widget, spot, way=ANOTHER_PROGRAM, button=LEFT):
+    _mouse(QTest.mousePress, widget, spot, button, NO_KEYS)
     _mouse(QTest.mouseMove, widget, spot + NEARLY_STILL)
     _mouse(QTest.mouseMove, widget, spot + way)                      # the drag starts here, and Windows lets no other move through
-    _mouse(QTest.mouseRelease, widget, spot + way, LEFT, NO_KEYS)
+    _mouse(QTest.mouseRelease, widget, spot + way, button, NO_KEYS)
     spin(20)
 
 
@@ -386,18 +408,21 @@ def test_dragging_from_an_empty_place_still_selects(library, drags):
     assert library._selected_rows() == [2, 3] and drags == []
 
 
-def test_dragging_the_big_picture(library, drags):
+def test_dragging_the_big_picture(library, drags, menu):
     """Only that one, even while several captures are selected."""
-    middle = library.preview.rect().center()
+    started, middle = [], library.preview.rect().center()
+    library.preview.dragged.connect(lambda: started.append(True))
     _select(library, 2, 3)
     _drag(library.preview, middle, NEARLY_STILL)
+    _drag(library.preview, middle, button=RIGHT)
     assert drags == []
+    _select(library, 2, 3)                                           # the right button was about one capture
     _drag(library.preview, middle)
     assert drags == [[Path(library.history[2].path)]]
     library.listw.selectAll()
     library._remove_selected()
     _drag(library.preview, middle)
-    assert len(drags) == 1
+    assert len(started) == 1
 
 
 def test_dragging_a_capture_that_is_not_saved(pc, library, drags):
@@ -415,17 +440,37 @@ def test_dragging_a_capture_that_is_not_saved(pc, library, drags):
 
 
 def test_a_capture_that_cannot_become_a_file(pc, library, drags, monkeypatch, tmp_path):
+    """It is said once, not with every further move of the mouse."""
     (tmp_path / "file").write_text("in the way")
     monkeypatch.setattr(pc, "DRAGGED_DIR", tmp_path / "file" / "dragged")
     _select(library, 0, 1)
     library._drag(library._selected_entries())
     assert [file.name for files in drags for file in files] == ["red.png"]
     assert library._notice_toast.label.text() == "2개 가운데 1개는 파일로 만들지 못했어요."
-    library._drag(library.history[:1])
-    assert len(drags) == 1
+    tried = []
+    library.preview.dragged.connect(lambda: tried.append(True))
+    library._select_only(0)
+    _mouse(QTest.mousePress, library.preview, QPoint(200, 200), LEFT, NO_KEYS)
+    for x in (100, 50):
+        _mouse(QTest.mouseMove, library.preview, QPoint(x, 200))
+    _mouse(QTest.mouseRelease, library.preview, QPoint(50, 200), LEFT, NO_KEYS)
+    assert len(tried) == len(drags) == 1
 
 
 # ---------- pictures are read when they are seen ----------
+NOT_READ_YET = "#e3e7ee"
+
+
+def _color(toolbar, row):
+    return toolbar.listw.item(row).icon().pixmap(40, 40).toImage().pixelColor(20, 9).name()
+
+
+def test_a_new_capture_has_its_picture_at_once(library):
+    library.hide()
+    library._finish(_picture("gold"), None, False)
+    assert _color(library, 0) == QColor("gold").name()
+
+
 def test_pictures_are_read_when_they_are_seen(pc, toolbar, monkeypatch):
     """Reading all 60 at the start took seconds. PinCapture starts with Windows, and mostly stays in the tray."""
     folder = Path(toolbar.cfg["save_dir"])
@@ -444,14 +489,19 @@ def test_pictures_are_read_when_they_are_seen(pc, toolbar, monkeypatch):
     toolbar._scan_existing_files()
     toolbar.populate()
     spin(100)
-    assert read == []
+    assert read == [] and {_color(toolbar, row) for row in range(20)} == {NOT_READ_YET}
     toolbar.show()
     spin(300)
-    assert 1 < len(read) < 10 and read == list(range(len(read)))
+    seen = len(read)
+    assert 1 < seen < 10 and read == list(range(seen))
+    assert [_color(toolbar, row) for row in (1, seen - 1, seen)] == ["#ff0000", "#ff0000", NOT_READ_YET]
     toolbar.listw.scrollToBottom()
+    toolbar._read_next_thumbnail()
+    assert len(read) == seen + 1                                     # one at a time, or the window would not answer
     spin(300)
     assert len(read) == len(set(read)) < 20 and read[-1] == 19
     assert toolbar.listw.item(19).text().endswith("400×119") and "×" not in toolbar.listw.item(0).text()
+    assert _color(toolbar, 0) not in (NOT_READ_YET, "#000000")       # the icon of PinCapture for what is no picture
 
 
 @real_input
