@@ -36,6 +36,19 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
 
+      # Temporary: the next commit takes the pictures out of this log and removes the step.
+      - name: Pictures of the README
+        shell: python
+        run: |
+          import base64, pathlib, subprocess, sys
+          pathlib.Path("pics").mkdir()
+          subprocess.run([sys.executable, "docs/images/make.py", "pics"], check=True)
+          for file in sorted(pathlib.Path("pics").glob("*.png")):
+              text = base64.b64encode(file.read_bytes()).decode()
+              print("PICTURE", file.name, len(text))
+              for i in range(0, len(text), 2000):
+                  print("PART", text[i:i + 2000])
+
       - name: Tests
         run: python -m pytest -q
 
