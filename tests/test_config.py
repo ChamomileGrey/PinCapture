@@ -111,6 +111,18 @@ def test_the_settings_window_tells_when_nothing_was_saved(pc, toolbar, monkeypat
     assert "저장하지 못했어요" in text and "disk full" in text
 
 
+@pytest.mark.parametrize("typed, kept", [
+    ("", "pictures/PinCapture"), ("회의", "pictures/회의"), ("회의/오늘", "pictures/회의/오늘"),
+    ("{here}/회의", "회의")])
+def test_a_save_folder_without_a_drive_is_in_the_pictures_folder(pc, tmp_path, monkeypatch, typed, kept):
+    """It depended on where PinCapture was started: the program folder, or wherever the shortcut points."""
+    monkeypatch.setattr(pc, "_default_save_dir", lambda: str(tmp_path / "pictures" / "PinCapture"))
+    dialog = pc.SettingsDialog(pc.load_config(), hotkey_ok=True)
+    dialog.ed_dir.setText(typed.format(here=tmp_path))
+    dialog._accept()
+    assert dialog._cfg["save_dir"] == str(tmp_path / kept)
+
+
 def test_starting_with_a_damaged_file(tmp_path):
     """The defaults replaced it without a word."""
     env = isolated_env(tmp_path)

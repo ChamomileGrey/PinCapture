@@ -1,10 +1,11 @@
 # CI: run tests and build the Windows installer.
-#  - every push / pull request: tests + installer build, setup uploaded as a workflow artifact
+#  - every push / pull request: tests + installer build + a trial of the setup (installer/try_setup.py),
+#    setup uploaded as a workflow artifact
 #  - tag "vX.Y.Z" (must equal APP_VERSION in pincapture.py): also creates a DRAFT GitHub Release
 #    with the setup and PinCapture-Math-<version>.zip (built by installer/build_math_pack.py)
 # Status: restored 2026-10-26 (left out of the initial push for a token-scope reason).
 # The Inno Setup step treats choco exit 3010 (reboot requested) as success and checks Korean.isl,
-# which PinCapture.iss needs. See docs/RELEASE.md if the first run fails.
+# which PinCapture.iss needs. See docs/RELEASE.md, section 8, if a run fails.
 name: build
 
 on:
@@ -67,6 +68,18 @@ jobs:
 
       - name: Build installer
         run: python installer/build.py
+
+      # The published setup that the next step updates from. Fetched once and kept for later builds, because
+      # every build would raise the number of downloads that the release shows.
+      - uses: actions/cache@v4
+        with:
+          path: installer/older
+          key: older-setup-${{ hashFiles('installer/try_setup.py') }}
+
+      # Uses the setup on this machine, which is thrown away afterwards. The script refuses to run anywhere else.
+      - name: Install, update and uninstall it
+        timeout-minutes: 10
+        run: python installer/try_setup.py
 
       - name: Build optional math pack
         if: startsWith(github.ref, 'refs/tags/v')

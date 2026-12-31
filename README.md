@@ -4,10 +4,10 @@
 
 ![핀캡처 메인 창: 위쪽 캡처 버튼, 가운데 방금 캡처, 오른쪽 이전 캡처 목록](docs/images/screenshot-main.png)
 
-- 현재 버전: **0.10.5** (`pincapture.py`의 `APP_VERSION`)
+- 현재 버전: **0.11.0** (`pincapture.py`의 `APP_VERSION`)
 - 만든 이: **캐모마일그레이 (ChamomileGrey)**
 - 대상: Windows 10 / 11, 64비트(x64)
-- 계정·광고 없음. 앱은 네트워크에 연결하지 않고, 후원하기를 누를 때만 기본 브라우저를 엽니다.
+- 계정·광고 없음. 네트워크는 수식 기능의 **설치**를 눌렀을 때만 쓰고, 후원하기를 누르면 기본 브라우저를 엽니다.
 
 ## 주요 기능
 
@@ -45,7 +45,7 @@
 <table>
   <tr>
     <td><img src="docs/images/screenshot-settings.png" width="360" alt="설정 창: 저장 폴더, 캡처 동작, 바로가기, 전역 단축키"></td>
-    <td valign="top"><img src="docs/images/screenshot-pin.png" width="300" alt="화면에 고정된 핀 창"><br><sub>핀 창(위)과 설정 창(왼쪽). 단축키는 설정에서 바꿀 수 있습니다.</sub></td>
+    <td valign="top"><img src="docs/images/screenshot-overlay.png" width="300" alt="영역 지정: 멈춘 화면에서 드래그로 고르는 중, 고른 크기가 픽셀로 나옴"><br><br><img src="docs/images/screenshot-pin.png" width="300" alt="화면에 고정된 핀 창"><br><sub>영역 지정(위), 핀 창(아래), 설정 창(왼쪽). 단축키는 설정에서 바꿀 수 있습니다.</sub></td>
   </tr>
 </table>
 
@@ -67,7 +67,7 @@
 받은 파일이 올라온 파일과 같은지 확인하려면 Releases에 함께 올라온 `PinCapture-Setup-<버전>.sha256.txt`의 값과 비교합니다.
 
 ```powershell
-Get-FileHash .\PinCapture-Setup-0.10.5.exe -Algorithm SHA256
+Get-FileHash .\PinCapture-Setup-*.exe -Algorithm SHA256
 ```
 
 - **업데이트**: 새 설치 파일을 실행하면 됩니다. 실행 중인 핀캡처는 자동으로 닫히고 설정은 유지됩니다. 이때 화면의 핀과 파일로 저장하지 않은 캡처는 사라집니다.
@@ -103,9 +103,9 @@ Get-FileHash .\PinCapture-Setup-0.10.5.exe -Algorithm SHA256
 | `~/.pincapture/math/` | 수식 실행 구성 요소(ONNX Runtime 등). 기본 설치 파일에는 없습니다. | 수식 기능의 설치를 눌렀을 때 |
 | `~/.pincapture/downloads/` | 수식 구성 요소를 받다가 남긴 임시 파일 | 설치를 취소했을 때. 다음에 이어서 받습니다. |
 | `~/.pincapture/pincapture.ico` | 바로가기 아이콘 | 소스 실행에서 바로가기를 만들 때만 |
-| 시작 메뉴·바탕화면·시작 프로그램 바로가기 | `핀캡처.lnk` | 설치할 때 고른 항목, 또는 설정의 바로가기 버튼 |
+| 시작 메뉴·바탕화면·시작 프로그램 바로가기 | `핀캡처.lnk` | 설치할 때 고른 항목, 또는 설정의 바탕화면 아이콘 버튼과 자동 실행 |
 
-앱은 레지스트리에 직접 쓰지 않습니다. 설치 프로그램이 남기는 설치·제거 정보와, 트레이 알림 설정처럼 Windows가 스스로 기록하는 정보는 예외입니다.
+앱은 레지스트리에 쓰지 않습니다. Windows 설정에서 꺼 둔 자동 실행을 핀캡처에서 다시 켤 때만, Windows가 적어 둔 꺼짐 표시를 지웁니다. 설치 프로그램이 남기는 설치·제거 정보와, 트레이 알림 설정처럼 Windows가 스스로 기록하는 정보는 예외입니다.
 
 ## 문제 해결
 
@@ -162,9 +162,9 @@ Get-FileHash .\PinCapture-Setup-0.10.5.exe -Algorithm SHA256
 |---|---|
 | `pincapture.py` | 앱 소스 (버전·변경 이력은 맨 위) |
 | `tests/` | pytest 테스트 (Qt offscreen, 임시 홈과 임시 저장 폴더를 써서 실제 `~/.pincapture`와 저장 폴더, 실행 중인 핀캡처는 건드리지 않음) |
-| `installer/` | `build.py`, `PinCapture.spec`(PyInstaller onedir), `PinCapture.iss`(Inno Setup), 사용자 문서·라이선스 |
-| `.github/workflows/build.yml` | 테스트 + 설치 파일 빌드, `vX.Y.Z` 태그면 초안(draft) 릴리스 생성 |
-| `docs/` | 개발 문서, 검토·사건 기록, 스크린샷 |
+| `installer/` | `build.py`, `PinCapture.spec`(PyInstaller onedir), `PinCapture.iss`(Inno Setup), `try_setup.py`(자동 빌드에서 설치·업데이트·제거 시험), 사용자 문서·라이선스 |
+| `.github/workflows/build.yml` | 테스트 + 설치 파일 빌드와 시험, `vX.Y.Z` 태그면 초안(draft) 릴리스 생성 |
+| `docs/` | 개발 문서, 검토·사건 기록, 화면 그림(`images/make.py`로 다시 그림) |
 
 자세한 개발 안내는 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), 배포 절차는 [docs/RELEASE.md](docs/RELEASE.md)를 봅니다.
 

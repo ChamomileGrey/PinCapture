@@ -43,7 +43,13 @@
 #                      채로 남아 글자 하나로 캡처가 뜨던 문제. 다른 프로그램이 먼저 등록한 조합은
 #                      그때만 키보드 훅으로 먼저 받음. 그래도 못 쓰는 단축키는 어느 것이 왜 안 되는지
 #                      설정 창·빠른 안내·알림에 보여 줌
-#   Created: 2026-08-04 by Claude via claude.ai / Modified: 2026-12-30 by Claude Code
+#   v0.11.0 2026-12-31 Claude Code — 보관함 우클릭 메뉴(탐색기에서 보기·이름 바꾸기·휴지통)와 끌어다 놓기,
+#                      저장한 캡처는 보일 때만 읽기, 설정에서 자동 실행 켜기·끄기.
+#                      캡처 화면을 닫거나 오류가 나면 그 뒤 캡처가 막히던 문제, 다른 창이 열려 있으면
+#                      캡처 화면이 입력을 받지 못하던 문제, 저장 실패를 성공으로 알리던 문제,
+#                      설정 파일이 사라질 수 있던 문제, 트레이의 창 캡처가 작업 표시줄을 찍던 문제.
+#                      바로가기를 PowerShell 없이 만듦. 낮은 화면에서 창 아래 단추가 잘리던 문제
+#   Created: 2026-08-04 by Claude via claude.ai / Modified: 2026-12-31 by Claude Code
 #   빌드: installer/build.py  (PyInstaller onedir + Inno Setup → PinCapture-Setup-<버전>.exe)
 """
 핀캡처 (PinCapture) — 화면 캡처 도구
@@ -87,7 +93,7 @@ IS_WINDOWS = sys.platform == "win32"
 _NO_WINDOW = 0x08000000 if IS_WINDOWS else 0   # subprocess.CREATE_NO_WINDOW
 
 APP_NAME = "핀캡처"
-APP_VERSION = "0.10.5"
+APP_VERSION = "0.11.0"
 APP_PUBLISHER = "캐모마일그레이"                 # 정보 창에 보이는 이름
 APP_PUBLISHER_EN = "ChamomileGrey"             # 설치 정보·EXE 속성과 같은 영문 이름
 KOFI_URL = "https://ko-fi.com/chamomilegrey"   # 후원하기. 이 주소만 연다
@@ -941,6 +947,7 @@ def _draw_width_thick(p: QPainter, s: int, c: QColor):
 
 
 def make_icon(kind: str, color: str = TEXT, size: int = 24) -> QIcon:
+    """그림은 24칸에 맞춰 그렸다. 16으로 그리면 선이 뭉개지거나 잘리니, 작게 쓸 때도 24로 그린 것을 줄여 쓴다."""
     fn = {
         "region": _draw_region, "window": _draw_window, "full": _draw_full,
         "pin": _draw_pin, "gear": _draw_gear, "close": _draw_close,
@@ -5638,7 +5645,7 @@ class AboutDialog(ScrollDialog):
 
         head = QHBoxLayout()
         icon = QLabel()
-        icon.setPixmap(make_app_icon(48).pixmap(48, 48))
+        icon.setPixmap(make_app_icon(256).pixmap(48, 48))     # 배율이 200%여도 흐려지지 않게
         head.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
         titles = QVBoxLayout()
         name = QLabel(f"{APP_NAME}  {APP_VERSION}")
@@ -5723,7 +5730,7 @@ class SettingsDialog(ScrollDialog):
         f1.addRow(_muted("캡처 파일이 쌓이는 곳이에요. 사진 폴더가 클라우드에 있으면 캡처도 함께 동기화돼요."))
         h = QHBoxLayout()
         self.ed_dir = QLineEdit(cfg["save_dir"])
-        self.ed_dir.setToolTip("캡처 이미지를 저장할 폴더예요.")
+        self.ed_dir.setToolTip("캡처 이미지를 저장할 폴더예요. 이름만 적으면 사진 폴더 안에 만들어요.")
         btn_browse = QPushButton("찾아보기")
         btn_browse.setToolTip("저장할 폴더를 골라 주세요.")
         btn_browse.clicked.connect(self._browse)
@@ -5923,7 +5930,9 @@ class SettingsDialog(ScrollDialog):
                 QMessageBox.warning(self, "자동 실행", message)
                 return
         c = self._cfg
-        c["save_dir"] = self.ed_dir.text().strip() or _default_save_dir()
+        # 드라이브 없이 적은 폴더는 사진 폴더 안에 둔다. 그대로 두면 핀캡처를 켠 곳에 따라 달라진다
+        folder = self.ed_dir.text().strip() or _default_save_dir()
+        c["save_dir"] = os.path.abspath(os.path.join(os.path.dirname(_default_save_dir()), folder))
         c["filename_prefix"] = self.ed_prefix.text().strip() or "캡처"
         c["file_format"] = self.cb_format.currentText()
         c["jpg_quality"] = self.sp_quality.value()
@@ -6089,7 +6098,7 @@ class MainToolbar(QWidget):
         head = QHBoxLayout()
         head.setSpacing(8)
         mark = QLabel()
-        mark.setPixmap(make_app_icon(24).pixmap(24, 24))
+        mark.setPixmap(make_app_icon().pixmap(24, 24))
         mark.setFixedSize(24, 24)
         head.addWidget(mark, alignment=Qt.AlignmentFlag.AlignVCenter)
         title = QLabel(APP_NAME)
@@ -6238,7 +6247,7 @@ class MainToolbar(QWidget):
     def _header_btn(self, kind: str, text: str, tip: str, slot) -> QToolButton:
         b = QToolButton()
         b.setObjectName("headerBtn")
-        b.setIcon(make_icon(kind, TEXT, 16))
+        b.setIcon(make_icon(kind))
         b.setIconSize(QSize(16, 16))
         b.setText(text)
         b.setToolTip(tip)
@@ -6257,7 +6266,7 @@ class MainToolbar(QWidget):
         return sep
 
     def _action_btn(self, kind: str, text: str, tip: str) -> QPushButton:
-        b = QPushButton(make_icon(kind, TEXT, 16), text)
+        b = QPushButton(make_icon(kind), text)
         b.setObjectName("actionBtn")
         b.setIconSize(QSize(16, 16))
         b.setFixedHeight(32)
