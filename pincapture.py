@@ -1094,15 +1094,18 @@ if IS_WINDOWS:
         "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
     }
 
+    def window_class(hwnd) -> str:
+        name = ctypes.create_unicode_buffer(256)
+        _user32.GetClassNameW(hwnd, name, 256)
+        return name.value
+
     def is_program_window(hwnd) -> bool:
         """창 캡처의 대상이 되는 창인지. 핀캡처의 창, Windows 자체의 창, 지금 화면에 없는 창은 아니다."""
         if not _user32.IsWindowVisible(hwnd) or _user32.IsIconic(hwnd):
             return False
         pid = wintypes.DWORD()
         _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        name = ctypes.create_unicode_buffer(256)
-        _user32.GetClassNameW(hwnd, name, 256)
-        if pid.value == os.getpid() or name.value in _SHELL_WINDOWS:
+        if pid.value == os.getpid() or window_class(hwnd) in _SHELL_WINDOWS:
             return False
         DWMWA_CLOAKED = 14                      # 다른 가상 데스크톱에 있거나 멈춰 있는 앱. 보이는 창으로 나온다
         cloaked = wintypes.DWORD()
@@ -5351,8 +5354,7 @@ if IS_WINDOWS:
         finally:
             _com_method(link, 2)(link)
 
-    def show_in_folder(files: "list[str]") -> None:
-        """파일이 있는 폴더를 탐색기로 열고 그 파일들을 골라 둔다. 모두 첫 파일과 같은 폴더에 있어야 한다. 못 열면 OSError."""
+    def _select_in_explorer(files: "list[str]") -> None:
         shell, found = _ct.windll.shell32, []
         last_id = _ct.WINFUNCTYPE(_ct.c_void_p, _ct.c_void_p)(("ILFindLastID", shell))
         try:
@@ -5365,6 +5367,22 @@ if IS_WINDOWS:
         finally:
             for item in found:
                 _ct.windll.ole32.CoTaskMemFree(item)
+
+    def show_in_folder(files: "list[str]") -> None:
+        """파일이 있는 폴더를 탐색기로 열고 그 파일들을 골라 둔다. 모두 첫 파일과 같은 폴더에 있어야 한다. 못 열면 OSError.
+
+        탐색기는 처음 보여 주는 폴더에서는 아무것도 골라 주지 않는다(explorer /select 도 그렇다). 그래서 창이 뜨고 나서
+        한 번 더 부탁한다. 이미 골라져 있으면 그대로다."""
+        _select_in_explorer(files)
+
+        def again():
+            if window_class(_user32.GetForegroundWindow()) != "CabinetWClass":
+                return                          # 그사이에 탐색기를 닫았거나 다른 창으로 갔다. 다시 열지 않는다
+            try:
+                _select_in_explorer(files)
+            except OSError as e:
+                print(f"[library] 탐색기에서 골라 두지 못함: {files}: {e}")
+        QTimer.singleShot(500, again)
 
     def set_window_taskbar_identity(hwnd: int) -> bool:
         """메인 창에 AppID + 재실행 명령/이름/아이콘을 기록 → 실행 중 창에서 고정해도 핀캡처로 고정됨."""

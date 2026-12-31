@@ -370,7 +370,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 임시 PNG 는 `COPIES_DIR`(`~/.pincapture/clipboard/`). `clear_copies()` 가 복사할 때마다, 앱이 켜질 때와 끝날 때(`clear_copies_at_exit`) 비운다 |
 | `_drag(entries)` | 파일 URL 묶음을 `QDrag` 로. `CopyAction` 만 허락해서 탐색기가 원래 파일을 옮기지 않는다. 임시 PNG 는 `DRAGGED_DIR`(`~/.pincapture/dragged/`). 받은 프로그램이 나중에 읽기도 해서, 앱이 켜질 때와 끝날 때만 비운다 |
 | `build_library_menu()` | 우클릭 메뉴와, 메뉴 항목마다 부를 함수. 목록에서는 고른 캡처 모두, 미리보기에서는 크게 보이는 하나에 적용한다. 메뉴가 열린 동안 새로 찍어서 선택이 바뀌었으면 아무것도 하지 않는다 |
-| `_show_selected_in_folder()` | 폴더를 탐색기로 열고 그 파일들을 골라 둔다(`show_in_folder`, `SHOpenFolderAndSelectItems`) |
+| `_show_selected_in_folder()` | 폴더를 탐색기로 열고 그 파일들을 골라 둔다(`show_in_folder`, `SHOpenFolderAndSelectItems`). 탐색기는 처음 보여 주는 폴더에서는 아무것도 골라 주지 않아서(`explorer /select` 도 같다), 탐색기가 앞에 떠 있으면 0.5초 뒤에 한 번 더 부탁한다 |
 | `_rename_selected()` | 확장자는 두고 파일 이름만 바꾼다(`rename_file`). 있는 파일은 덮어쓰지 않고, 못 바꾸면 이유를 알리고 다시 묻는다 |
 | `_trash_selected()` | 파일을 휴지통으로 보내고(`QFile.moveToTrash`) 목록에서도 뺀다. 저장 안 된 캡처는 그대로 둔다. 휴지통이 없는 곳이면 지우지 않고 실패한다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |

@@ -341,21 +341,22 @@ def test_explorer_is_not_opened_for_a_file_that_is_gone(pc, com, tmp_path):
         pc.show_in_folder([str(tmp_path / "gone.png")])
 
 
-@real_input
-def test_explorer_opens_with_the_captures_selected(pc, com, library):
-    folder = os.path.realpath(library.cfg["save_dir"])
-    pc.show_in_folder([os.path.join(folder, name) for name in ("blue.png", "red.png")])
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", """
-        $shell = New-Object -ComObject Shell.Application
-        foreach ($try in 1..60) {
-            $window = $shell.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $env:FOLDER }
-            $names = @($window.Document.SelectedItems() | ForEach-Object { [IO.Path]::GetFileName($_.Path) })
-            if ($names.Count -eq 2) { break }
-            Start-Sleep -Milliseconds 500
-        }
-        $window.Quit()
-        $names"""], env=dict(os.environ, FOLDER=folder), capture_output=True, text=True, timeout=90)
-    assert sorted(r.stdout.split()) == ["blue.png", "red.png"], r.stderr
+@pytest.mark.skipif(sys.platform != "win32", reason="the shell of Windows")
+@pytest.mark.parametrize("in_front, asked", [("CabinetWClass", 2), ("Notepad", 1)])
+def test_explorer_is_asked_again(pc, monkeypatch, in_front, asked):
+    """It selects nothing in a folder that it shows for the first time. A window that was closed is not opened again."""
+    calls = []
+
+    def select(files):
+        calls.append(files)
+        if len(calls) == 2:
+            raise OSError("gone meanwhile")
+    monkeypatch.setattr(pc, "_select_in_explorer", select)
+    monkeypatch.setattr(pc, "window_class", lambda _hwnd: in_front)
+    pc.show_in_folder(["a.png"])
+    assert calls == [["a.png"]]
+    spin(700)
+    assert calls == [["a.png"]] * asked
 
 
 # ---------- dragging ----------

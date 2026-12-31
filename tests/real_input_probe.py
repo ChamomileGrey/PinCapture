@@ -11,6 +11,7 @@ Created: 2026-12-30 by Claude Code
 import ctypes
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -223,8 +224,29 @@ def all_checks():
     tb.quit_app()
 
 
+def explorer_shows(folder, *names, close=False):
+    """True once Explorer has one window with this folder, and exactly these files selected there."""
+    expected = f"1: {' '.join(names)}"
+    look = subprocess.Popen(["powershell", "-NoProfile", "-Command", """
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($try in 1..40) {
+            $windows = @($shell.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $env:FOLDER })
+            $names = @($windows | ForEach-Object { $_.Document.SelectedItems() } | ForEach-Object { $_.Path } | Sort-Object)
+            $seen = "$($windows.Count): $(($names | Split-Path -Leaf) -join ' ')"
+            if ($seen -eq $env:EXPECTED) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        $seen
+        if ($env:CLOSE) { $windows | ForEach-Object { $_.Quit() } }"""], stdout=subprocess.PIPE, text=True,
+                            env=dict(os.environ, FOLDER=str(folder), EXPECTED=expected, CLOSE="1" if close else ""))
+    wait(lambda: look.poll() is not None, 60000)
+    seen = look.stdout.read().strip()
+    print("Explorer:", seen, flush=True)
+    return seen == expected
+
+
 def library_checks():
-    folder = Path(cfg["save_dir"])
+    folder = Path(os.path.realpath(cfg["save_dir"]))
     for age, color in enumerate(("red", "green", "blue")):
         picture = QPixmap(300, 200)
         picture.fill(QColor(color))
@@ -272,6 +294,20 @@ def library_checks():
     middle = tb.preview.mapToGlobal(tb.preview.rect().center())
     drag_out(middle.x(), middle.y())
     held["library: the dragged files are still there"] = len(list(folder.iterdir())) == 3
+
+    click(*place(0))
+    tb.listw.item(1).setSelected(True)
+    by_menu(0, 4)
+    held["library: Explorer shows a new folder with both selected"] = explorer_shows(folder, "green.png", "red.png")
+    pc.force_foreground(int(tb.winId()))
+    spin(300)
+    click(*place(2))
+    by_menu(2, 4)
+    held["library: Explorer selects another one in the same window"] = explorer_shows(folder, "blue.png", close=True)
+    spin(500)
+    pc.force_foreground(int(tb.winId()))
+    spin(300)
+
     by_menu(0, 5, *b"NEW", VK_RETURN)
     held["library: a new name by the menu"] = Path(tb.history[0].path).name == "new.png" and (folder / "new.png").is_file()
     by_menu(0, 7)
