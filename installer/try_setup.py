@@ -12,7 +12,7 @@ Use output/PinCapture-Setup-<version>.exe the way people do, and stop at the fir
   2. The update closes it, replaces it, keeps the settings and starts it again.
   3. Starting with Windows was turned off in the app. The next update leaves it off.
   4. Uninstalling closes the app and removes it, but not the settings and the captures.
-  5. The first installation on a PC: every shortcut starts the app, and the app can be quit.
+  5. The first installation on a PC: every shortcut starts the app, and it takes a capture and ends well.
 
 All of this happens to the real account of the PC, and PinCapture is gone from it afterwards. So it runs on the
 build machine only. What is left to try by hand is in docs/RELEASE.md, section 4.
@@ -191,6 +191,14 @@ def main() -> None:
         wait(f"{link.parent.name}\\{link.name} starts it", lambda: starts(version, args) > before and running())
     run(EXE, "--quit")
     check("it has ended", not running())
+    app = subprocess.Popen([str(EXE), "--full"])
+    wait("it saves a capture of the screen", lambda: files(CAPTURE.parent) - {CAPTURE.name})
+    run(EXE, "--quit")
+    check(f"it ended with {app.wait(60)}", app.returncode == 0)        # Qt can crash at the very end
+    name, = files(CAPTURE.parent) - {CAPTURE.name}
+    size = Image.open(CAPTURE.with_name(name)).size
+    check(f"{name} is as large as the screen: {size}",
+          size == tuple(map(ctypes.windll.user32.GetSystemMetrics, (0, 1))))
     uninstall()
     check("no error in the log", "Traceback" not in LOG.read_text(encoding="utf-8"))
     print("\nThe setup works.")
