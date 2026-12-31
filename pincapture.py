@@ -286,7 +286,7 @@ except ImportError as _e:
     raise
 from PySide6.QtCore import (
     Qt, QEvent, QEventLoop, QFile, QIODevice, QItemSelectionModel, QMimeData, QObject, QPoint, QPointF,
-    QRect, QRectF, QSize, QStandardPaths, QThread, QTimer, QUrl, Signal,
+    QRect, QRectF, QSaveFile, QSize, QStandardPaths, QThread, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage,
@@ -393,18 +393,41 @@ def clean_prefix(text) -> str:
     return "".join("_" if c in '\\/:*?"<>|' or c < " " else c for c in str(text))
 
 
+def _read_config() -> dict:
+    """설정 파일에 적힌 것. 파일이 없으면 빈 dict 이고, 읽을 수 없으면 OSError 나 ValueError 를 낸다."""
+    if not CONFIG_PATH.is_file():
+        return {}
+    data = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))   # 메모장으로 고치면 BOM 이 붙을 수 있다
+    if not isinstance(data, dict):
+        raise ValueError(f"설정이 아니라 {type(data).__name__}")
+    return data
+
+
+def _usable(key: str, value) -> bool:
+    """손으로 고치다 종류가 틀어진 값은 쓰지 않는다. 그대로 쓰면 핀캡처가 켜지지 않거나 설정 창이 열리지 않는다."""
+    if key in ("toolbar_pos", "window_size"):
+        return value is None or (isinstance(value, list) and len(value) == 2
+                                 and all(type(n) is int and abs(n) < 32768 for n in value))
+    if key == "jpg_quality":
+        return type(value) is int and 0 <= value <= 100
+    kind = type(DEFAULTS.get(key, value))                       # 모르는 키는 그대로 둔다
+    return isinstance(value, int if kind is bool else kind)     # 켬·끔은 0·1 로 적어도 된다
+
+
 def load_config() -> dict:
     cfg = json.loads(json.dumps(DEFAULTS))  # deep copy
     try:
-        if CONFIG_PATH.exists():
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-            for k, v in data.items():
-                if k == "hotkeys" and isinstance(v, dict):
-                    cfg["hotkeys"].update(v)
-                else:
-                    cfg[k] = v
-    except Exception as e:
+        data = _read_config()
+    except (OSError, ValueError) as e:
         print(f"[config] 읽기 실패, 기본값 사용: {e}")
+        data = {}
+    for k, v in data.items():
+        if not _usable(k, v):
+            print(f"[config] 쓸 수 없는 값이라 기본값 사용: {k} = {v!r}")
+        elif k == "hotkeys":
+            cfg["hotkeys"].update(v)
+        else:
+            cfg[k] = v
     if not cfg["save_dir"]:
         cfg["save_dir"] = _default_save_dir()
     cfg["filename_prefix"] = clean_prefix(cfg["filename_prefix"])
@@ -412,12 +435,39 @@ def load_config() -> dict:
     return cfg
 
 
-def save_config(cfg: dict) -> None:
+def save_config(cfg: dict) -> str:
+    """설정을 저장한다. 저장했으면 빈 문자열, 못 했으면 이유를 돌려준다.
+
+    옆에 새로 다 쓴 뒤 바꿔 끼운다. 있던 파일에 바로 쓰면, 그 순간 꺼졌을 때 설정이 모두 사라진다.
+    """
     try:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception as e:
-        print(f"[config] 저장 실패: {e}")
+        data = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
+        file = QSaveFile(str(CONFIG_PATH))
+        if file.open(QIODevice.OpenModeFlag.WriteOnly) and file.write(data) == len(data) and file.commit():
+            return ""
+        failed = file.errorString()
+    except (OSError, ValueError) as e:          # 폴더를 못 만들었거나, 파일에 적을 수 없는 글자(이모지 반쪽)가 있다
+        failed = str(e)
+    print(f"[config] 저장 실패: {failed}")
+    return failed
+
+
+def keep_broken_config() -> str:
+    """설정 파일을 읽을 수 없으면 베껴 두고 사용자에게 보여 줄 말을 돌려준다. 곧 기본값으로 덮어쓰기 때문이다."""
+    try:
+        _read_config()
+        return ""
+    except (OSError, ValueError):
+        pass
+    said = "설정 파일을 읽을 수 없어서 기본 설정으로 시작했어요. 저장 폴더와 단축키를 확인해 주세요."
+    kept = CONFIG_PATH.with_name("config.bad.json")
+    try:
+        kept.write_bytes(CONFIG_PATH.read_bytes())
+    except OSError as e:
+        print(f"[config] 읽을 수 없는 설정 파일을 남기지 못함: {e}")
+        return said
+    return f"{said}\n읽지 못한 파일은 남겨 뒀어요: {kept}"
 
 
 def prepare_config() -> dict:
@@ -428,17 +478,13 @@ def prepare_config() -> dict:
     그 밖의 키는 load_config 가 기본값과 합치고, 모르는 키도 그대로 둔다.
     """
     fresh = not CONFIG_PATH.is_file()
-    prior_keys: set = set()
-    if not fresh:
-        try:
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                prior_keys = set(data)
-        except Exception:
-            prior_keys = set()
     cfg = load_config()
-    if "welcome_seen" not in prior_keys:
-        cfg["welcome_seen"] = False if fresh else True
+    try:
+        known = "welcome_seen" in _read_config()
+    except (OSError, ValueError):
+        known = False
+    if not known:
+        cfg["welcome_seen"] = not fresh
     save_config(cfg)
     return cfg
 
@@ -6958,19 +7004,28 @@ class MainToolbar(QWidget):
 
     # ---------- 보관함 ----------
     def _scan_existing_files(self):
-        """저장 폴더의 기존 캡처(최신 60개)를 기록 목록에 채움."""
+        """저장 폴더의 기존 캡처(최신 60개)를 기록 목록에 채움. 읽을 수 없는 파일은 그것만 뺀다."""
+        found = []
         try:
-            d = Path(self.cfg["save_dir"])
-            if not d.is_dir():
-                return
-            files = [f for pat in ("*.png", "*.jpg", "*.jpeg") for f in d.glob(pat)]
-            files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
-            for f in files[:60]:
-                self.history.append(HistoryEntry(
-                    path=str(f),
-                    ts=datetime.datetime.fromtimestamp(f.stat().st_mtime)))
-        except Exception as e:
+            for f in os.scandir(Path(self.cfg["save_dir"])):
+                if f.name.lower().endswith((".png", ".jpg", ".jpeg")):
+                    try:
+                        if f.is_file():
+                            found.append((datetime.datetime.fromtimestamp(f.stat().st_mtime), f.path))
+                    except (OSError, OverflowError, ValueError) as e:
+                        print(f"[history] 읽을 수 없는 파일은 뺌: {f.name}: {e}")
+        except FileNotFoundError:
+            pass                                # 아직 저장한 적이 없다
+        except OSError as e:
             print(f"[history] 기존 파일 스캔 실패: {e}")
+        self.history += [HistoryEntry(path=path, ts=when) for when, path in sorted(found, reverse=True)[:60]]
+
+    def _reload_library(self):
+        """저장 폴더가 바뀌면 새 폴더의 캡처를 보여 준다. 저장하지 않은 캡처는 여기밖에 없으니 남긴다."""
+        self.history = [e for e in self.history if not e.path]
+        self._scan_existing_files()
+        self.history.sort(key=lambda e: e.ts, reverse=True)
+        self.populate()
 
     def _release_saved_images(self):
         """파일로 저장한 캡처의 원본을 메모리에서 놓아준다(4K 한 장이 33MB). 다시 고르면 파일에서 읽는다.
@@ -7174,9 +7229,10 @@ class MainToolbar(QWidget):
         d = Path(self.cfg["save_dir"])
         try:
             d.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            pass
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
+        except OSError:
+            pass                                # 아래에서 열리지 않고 그렇다고 알린다
+        if not (d.is_dir() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))):
+            self._show_notice(f"저장 폴더를 열지 못했어요: {d}", msec=6000)
 
     def _remove_selected(self):
         """선택된 항목을 모두 목록에서 제거 (파일은 지우지 않음)."""
@@ -7196,12 +7252,18 @@ class MainToolbar(QWidget):
             self._restart_hotkeys()      # 그사이 다른 프로그램이 그 조합을 놓았을 수 있다
         dlg = SettingsDialog(self.cfg, self.hotkeys.available, hotkey_failed=self.hotkeys.failed,
                              hotkey_shared=self.hotkeys.shared)
+        folder = self.cfg["save_dir"]
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            save_config(self.cfg)
+            failed = save_config(self.cfg)
             self._recent.set_limit(self.cfg.get("recent_pin_limit", 10))
             self._restart_hotkeys()
+            if self.cfg["save_dir"] != folder:
+                self._reload_library()
             self._refresh_info()                # 저장 폴더가 적혀 있을 수 있다
             self.announce_hotkey_failures()
+            if failed:
+                QMessageBox.warning(self, "설정", "설정을 파일로 저장하지 못했어요. 지금은 바꾼 대로 쓸 수 있지만, "
+                                                 f"핀캡처를 다시 켜면 전 설정으로 돌아갈 수 있어요.\n\n{failed}")
 
 
 # ---------------------------------------------------------------------------
@@ -7383,8 +7445,6 @@ def main() -> int:
     if args.quit:
         return _send_quit_to_running()
 
-    cfg = prepare_config()  # 첫 실행이면 안내를 띄울 준비를 하고, 없으면 기본 설정 파일을 만든다
-
     # 단일 인스턴스: 이미 실행 중이면 신호만 보내고 이 프로세스는 종료.
     # 기존 인스턴스는 창을 앞으로 띄운다 (개발용 .py 실행이면 파일이 갱신됐을 때 재시작).
     sock = QLocalSocket()
@@ -7419,8 +7479,11 @@ def main() -> int:
         except Exception as e:
             print(f"[mutex] 생성 실패: {e}")
 
-    clear_copies()                              # 강제로 꺼졌을 때 남은 것. 켜져 있는 핀캡처가 없는 것을 확인한 뒤에만
+    # 켜져 있는 핀캡처가 없는 것을 확인한 뒤에만 파일을 건드린다
+    clear_copies()                              # 강제로 꺼졌을 때 남은 것
     app.aboutToQuit.connect(clear_copies_at_exit)   # PC 를 끄거나 로그아웃할 때도 온다
+    broken_config = keep_broken_config()
+    cfg = prepare_config()  # 첫 실행이면 안내를 띄울 준비를 하고, 없으면 기본 설정 파일을 만든다
 
     toolbar = MainToolbar(cfg, server)
     if IS_WINDOWS:
@@ -7431,6 +7494,8 @@ def main() -> int:
     if should_auto_welcome(cfg, args.tray, toolbar._tray is not None):
         # 첫 실행에만. --tray(자동 실행)에서는 띄우지 않아 로그인을 끊지 않는다.
         QTimer.singleShot(400, toolbar.show_welcome)      # 안 되는 단축키도 이 안내에 나온다
+    elif broken_config:
+        QTimer.singleShot(800, lambda: toolbar._show_notice(broken_config, msec=10000))
     else:
         QTimer.singleShot(800, toolbar.announce_hotkey_failures)
 

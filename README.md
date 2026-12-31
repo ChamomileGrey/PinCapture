@@ -94,6 +94,7 @@ Get-FileHash .\PinCapture-Setup-0.10.5.exe -Algorithm SHA256
 |---|---|---|
 | 저장 폴더 (기본 `사진\PinCapture`) | 캡처 이미지 | 자동 저장이 켜져 있을 때(기본값) |
 | `~/.pincapture/config.json` | 설정 | 첫 실행부터 |
+| `~/.pincapture/config.bad.json` | 읽을 수 없던 설정 파일을 그대로 베껴 둔 것 | 설정 파일이 깨졌을 때 |
 | `~/.pincapture/pincapture.log` | 실행 기록: 시작 시각, 버전, 실행 파일 경로, 명령줄 인수, 오류. 512KB를 넘으면 `pincapture.log.old`로 바뀝니다. | 실행할 때마다 |
 | `~/.pincapture/clipboard/` | 저장하지 않은 캡처를 여러 개 한 번에 복사할 때 쓰는 임시 PNG. 핀캡처를 끝내면 지웁니다. | 여러 개 복사할 때 |
 | `%TEMP%\pincapture-recent-pins\` | 닫은 핀을 다시 열기 위한 임시 PNG(기본 최근 10개). 다음에 켜도 열 수 있게, 끝낼 때 지우지 않습니다. | 핀을 닫을 때 |

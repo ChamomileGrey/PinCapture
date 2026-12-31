@@ -3,7 +3,7 @@
 새 버전을 GitHub Release로 배포할 때 위에서부터 순서대로 따라 해요. 배포 여부와 시점은 소유자가 정해요.
 명령은 저장소 루트에서 PowerShell로 실행해요. 아래 예시의 `X.Y.Z`는 새 버전으로 바꿔 읽으세요.
 
-> **`installer/PinCapture.iss`의 `AppId`는 절대 바꾸지 마세요.** 바꾸면 업그레이드가 아니라 별개 프로그램으로 설치돼요. 다른 불변 조건은 `AGENTS.md` 6장에 있어요.
+> **`installer/PinCapture.iss`의 `AppId`는 절대 바꾸지 마세요.** 바꾸면 업그레이드가 아니라 별개 프로그램으로 설치돼요. 다른 불변 조건은 `docs/ARCHITECTURE.md` 20절에 있어요.
 
 ## 1. 버전 올리기
 
@@ -16,9 +16,12 @@
 | `CHANGELOG.md` | `[Unreleased]` 내용을 `## [X.Y.Z] - YYYY-MM-DD` 아래로 옮기고, 빈 `[Unreleased]`를 남겨요 |
 
 함께 확인할 것:
-- 동작이나 버튼 이름이 바뀌었으면 `installer/docs/사용법.txt`를 고쳐요(UTF-8 BOM + CRLF 유지. 확인 방법은 `AGENTS.md` 6장).
+- 동작이나 버튼 이름이 바뀌었으면 `installer/docs/사용법.txt`를 고쳐요. UTF-8 BOM + CRLF를 지켜야 해요. 아래 명령이 `True True`라고 해야 해요.
+  ```powershell
+  py -3.13 -c "import sys;b=open(sys.argv[1],'rb').read();print(b[:3]==b'\xef\xbb\xbf', b.count(b'\n')==b.count(b'\r\n'))" installer\docs\사용법.txt
+  ```
 - 의존성이 바뀌었으면 `requirements*.txt`, `installer/docs/THIRD_PARTY_NOTICES.txt`, `installer/docs/licenses/`를 고쳐요.
-- 화면 모양이 바뀌었으면 `docs/images/`를 다시 만들어요(`AGENTS.md` 9장).
+- 화면 모양이 바뀌었으면 `docs/images/`를 다시 만들어요(`docs/ARCHITECTURE.md` 13절).
 
 ## 2. 시험
 
@@ -26,7 +29,7 @@
 py -3.13 -m pytest -q
 ```
 
-모두 통과해야 해요. 소유자 PC에서 `Windows fatal exception: access violation`이 한 번 찍히는 건 환경 잡음이에요(`AGENTS.md` 8장).
+모두 통과해야 해요. 소유자 PC에서 `Windows fatal exception: access violation`이 한 번 찍히는 건 환경 잡음이에요(`docs/ARCHITECTURE.md` 22절).
 
 ## 3. 로컬 빌드
 

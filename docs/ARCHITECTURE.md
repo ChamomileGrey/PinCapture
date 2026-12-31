@@ -16,7 +16,7 @@
 | 구역 (파일 순서) | 주요 이름 | 하는 일 |
 |---|---|---|
 | 1. 부트스트랩 | `launch_argv`, `app_dir`, `_setup_logging`, `_excepthook`, `_handle_missing_deps`, `_singleton_name` | import 되는 순간 로그·예외 처리 설치, PySide6 없으면 다른 Python 으로 재실행 |
-| 2. 설정 | `DEFAULTS`, `load_config`, `save_config` | `~/.pincapture/config.json` |
+| 2. 설정 | `DEFAULTS`, `load_config`, `save_config`, `keep_broken_config` | `~/.pincapture/config.json` |
 | 3. 아이콘 | `make_icon`, `make_app_icon` | 이미지 파일 없이 `QPainter` 로 그림 |
 | 4. 캡처 백엔드 | `grab_screen_raw`, `is_pure_black`, `is_mostly_black`, `screens_capture_blocked`, `crop_from_screen`, `capture_active_window` | 화면/창 픽셀 얻기, 캡처 차단 감지 |
 | 5. 영역 선택 | `SelectionOverlay`, `RegionCaptureSession` | 모니터마다 정지 화면 오버레이 |
@@ -83,8 +83,9 @@ flowchart LR
 | `CONFIG_DIR`, `CONFIG_PATH` | `~/.pincapture/`, `~/.pincapture/config.json` |
 | `_default_save_dir()` | `QStandardPaths` 사진 폴더 + `PinCapture` (없으면 홈) |
 | `DEFAULTS` | 모든 설정 키와 기본값 (아래 표) |
-| `load_config()` | `DEFAULTS` 깊은 복사 위에 파일 값을 덮어씀. `hotkeys` 는 키별로 병합. 모르는 키도 보존. 읽기 실패 시 기본값. `save_dir` 가 비면 `_default_save_dir()`. `filename_prefix` 는 `clean_prefix` 로 Windows 파일 이름에 못 쓰는 글자를 `_` 로 바꾼다 (설정 창도 치는 대로 바꾼다) |
-| `save_config(cfg)` | UTF-8, `ensure_ascii=False`, 들여쓰기 2. 실패는 로그만 |
+| `load_config()` | `DEFAULTS` 깊은 복사 위에 파일 값을 덮어씀. `hotkeys` 는 키별로 병합. 모르는 키도 보존. 종류가 틀린 값은 그 값만 기본값(`_usable`) — 그대로 쓰면 창을 만들다 예외가 난다. 읽기 실패 시 기본값. `save_dir` 가 비면 `_default_save_dir()`. `filename_prefix` 는 `clean_prefix` 로 Windows 파일 이름에 못 쓰는 글자를 `_` 로 바꾼다 (설정 창도 치는 대로 바꾼다) |
+| `save_config(cfg)` | UTF-8, `ensure_ascii=False`, 들여쓰기 2. `QSaveFile` 로 옆에 다 쓴 뒤 바꿔 끼우므로, 쓰다가 꺼지거나 디스크가 꽉 차도 전 파일이 남는다. 못 저장한 이유를 돌려준다(저장했으면 빈 문자열) — 설정 창에서만 알리고 나머지는 로그만 |
+| `keep_broken_config()` | 읽을 수 없는 파일을 `config.bad.json` 으로 베끼고, 보여 줄 말을 돌려준다. 읽을 수 있거나 파일이 없으면 빈 문자열 |
 
 `DEFAULTS` 키:
 
@@ -105,7 +106,7 @@ flowchart LR
 | `toolbar_pos` / `window_size` | `None` | `MainToolbar.__init__`, `_save_geometry` |
 | `welcome_seen` | `False` | 첫 실행 빠른 안내. `prepare_config()` 가 0.6.x 파일(키 없음)은 `True` 로 저장해 안내를 다시 띄우지 않음 |
 
-`main()` 은 시작할 때 `load_config()` 직후 `save_config()` 를 불러 파일을 만든다. 창 위치·크기는 숨길 때·종료·다시 시작 때 `_save_geometry()` 가 저장.
+`main()` 은 시작할 때 `prepare_config()` 로 읽고 바로 저장해 파일을 만든다. 창 위치·크기는 숨길 때·종료·다시 시작 때 `_save_geometry()` 가 저장.
 
 ---
 
@@ -354,7 +355,8 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 
 | 이름 | 내용 |
 |---|---|
-| `_scan_existing_files()` | 저장 폴더 `*.png`/`*.jpg`/`*.jpeg` 최신 60개 |
+| `_scan_existing_files()` | 저장 폴더 `*.png`/`*.jpg`/`*.jpeg` 최신 60개. 읽을 수 없는 파일은 그것만 뺀다 |
+| `_reload_library()` | 저장 폴더가 바뀌면 다시 읽는다. 저장하지 않은 캡처는 남긴다 |
 | `_trim_history(limit=150)` | 넘치면 뒤에서부터 제거 |
 | `populate()` / `add_entry(entry)` / `_make_item(e)` | 리스트 전체 다시 채우기 / 맨 앞에 하나 추가 / 썸네일 항목 생성 |
 | `_select_only(row)` | 그 행만 선택하고 현재 항목으로 (다중 선택 모드에서 `setCurrentRow` 가 기존 선택을 안 지우는 문제 대응) |
@@ -363,7 +365,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 | `_copy_selected()` | 1개 = 이미지, 여러 개 = 파일 URL 묶음 + 첫 장 이미지. 저장 안 된 캡처는 `COPIES_DIR`(`~/.pincapture/clipboard/`) 에 임시 PNG. `clear_copies()` 가 복사할 때마다, 앱이 켜질 때와 끝날 때(`clear_copies_at_exit`) 비운다. 복사하지 못한 것이 있으면 몇 개인지 알린다 |
 | `_save_selected_as()` | 1개 = 파일 대화상자, 여러 개 = 폴더 선택 후 파일 복사(메모리 캡처는 PNG) |
 | `_pin_selected()` | 모두 핀, 32px 씩 계단식 배치 |
-| `_open_folder()` | 저장 폴더 열기 (없으면 생성) |
+| `_open_folder()` | 저장 폴더 열기 (없으면 생성). 안 열리면 알린다 |
 | `_remove_selected()` | 목록에서만 제거, **파일은 지우지 않음** |
 
 ### 12.7 종료와 다시 시작
@@ -374,7 +376,7 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 
 ### 12.8 설정 열기
 
-`open_settings()`: 실패했거나 겹친 단축키가 있으면 먼저 다시 등록해 봄(그사이 다른 프로그램이 놓았을 수 있음) → `SettingsDialog(…).exec()` → OK 면 `save_config` → `_restart_hotkeys()`(다시 등록, 핀 안내·툴팁 갱신) → `announce_hotkey_failures()`. 저장 폴더를 바꿔도 보관함 목록을 다시 읽지는 않음.
+`open_settings()`: 실패했거나 겹친 단축키가 있으면 먼저 다시 등록해 봄(그사이 다른 프로그램이 놓았을 수 있음) → `SettingsDialog(…).exec()` → OK 면 `save_config` → `_restart_hotkeys()`(다시 등록, 핀 안내·툴팁 갱신) → 저장 폴더가 바뀌었으면 `_reload_library()` → `announce_hotkey_failures()` → 설정을 저장하지 못했으면 이유를 알림.
 
 ---
 
@@ -404,12 +406,12 @@ _on_hotkey / 버튼 / 트레이 / --region 등
 3. Windows: `SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)`.
 4. `QApplication` 생성, `setQuitOnLastWindowClosed(False)` (트레이 상주).
 5. `--selftest` → `run_selftest()`, `--quit` → `_send_quit_to_running()` (여기서 끝, 설정 파일·뮤텍스 안 건드림).
-6. `load_config()` → `save_config()`.
-7. 단일 인스턴스 확인: `SINGLETON_NAME` 에 300 ms 안에 연결되면 `show`/`tray` 를 보내고 종료 코드 0 (`show` 전에는 `AllowSetForegroundWindow(ASFW_ANY)`).
-8. 아니면 `removeServer`(비정상 종료 잔여물) → `QLocalServer` + `UserAccessOption` → `listen`.
-9. Windows: `CreateMutexW(APP_MUTEX_NAME)` 를 `_APP_MUTEX` 에 보관 (프로세스가 끝나면 OS 가 해제).
-10. `clear_copies()`, `aboutToQuit` → `clear_copies_at_exit` (12.6절의 임시 PNG). 단일 인스턴스 확인보다 앞에 두면 실행 중인 앱이 클립보드에 올려 둔 파일을 지운다.
-11. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 `announce_hotkey_failures()`.
+6. 단일 인스턴스 확인: `SINGLETON_NAME` 에 300 ms 안에 연결되면 `show`/`tray` 를 보내고 종료 코드 0 (`show` 전에는 `AllowSetForegroundWindow(ASFW_ANY)`).
+7. 아니면 `removeServer`(비정상 종료 잔여물) → `QLocalServer` + `UserAccessOption` → `listen`.
+8. Windows: `CreateMutexW(APP_MUTEX_NAME)` 를 `_APP_MUTEX` 에 보관 (프로세스가 끝나면 OS 가 해제).
+9. `clear_copies()`, `aboutToQuit` → `clear_copies_at_exit` (12.6절의 임시 PNG). 단일 인스턴스 확인보다 앞에 두면 실행 중인 앱이 클립보드에 올려 둔 파일을 지운다.
+10. `keep_broken_config()` → `prepare_config()`. 이것도 단일 인스턴스 확인 뒤에 둔다. 곧 끝날 두 번째 실행이 설정 파일을 바꾸면 사용자에게 알릴 수 없다.
+11. `MainToolbar(cfg, server)` → `set_window_taskbar_identity` → `--tray` 가 아니거나 트레이가 없으면 `show()`. 첫 실행이면 빠른 안내, 아니면 800 ms 뒤 읽을 수 없던 설정 파일 안내나 `announce_hotkey_failures()`.
 12. `--region` 등 캡처 플래그가 있으면 600 ms 뒤 한 번 (첫 번째 플래그만).
 13. `PINCAP_TEST_RESTART` 면 1.5초 뒤 `restart_app` → `app.exec()`.
 
