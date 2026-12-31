@@ -186,7 +186,7 @@ Windows 가 아니면 `capture_active_window` 는 마우스가 있는 모니터 
 
 `write_image(img, path, quality)` — 사용자가 저장하는 그림은 모두 이것으로 쓴다(최근 핀의 임시 PNG 는 `RecentPinStore` 가 따로 쓴다). 저장했으면 빈 문자열, 못 했으면 사람에게 보여 줄 이유(대부분 Windows 의 오류 문장)를 돌려주고, 쓰다 만 파일은 지운다. `QImage.save(경로)` 는 마지막 부분을 쓰지 못해도 `True` 를 돌려줘서, 디스크가 꽉 차면 빈 파일을 두고 성공이라고 한다.
 
-`HistoryEntry(image=None, path=None, ts=None)` — 캡처 1건.
+`HistoryEntry(image=None, path=None, when=None)` — 캡처 1건. 순서는 `when`(초)으로 정한다. 보여 줄 현지 시각 `ts` 는 서머타임이 끝날 때 한 시간 되돌아가서 순서에 쓰지 않는다.
 - 메모리 이미지(`_image`) 또는 파일 경로(`path`) 중 하나 이상. 방금 찍은 캡처는 저장했어도 `image` 를 함께 가지고, 다음 캡처 때 `_release_saved_images()` 가 놓아준다(화면의 핀과 같이 쓰는 원본과 파일이 없어진 것은 빼고). 저장 폴더에서 읽어 온 항목은 `path` 만.
 - `full_image()`: 메모리 이미지 또는 파일을 매번 읽음.
 - `thumbnail()`: 폭 `THUMB_W`(168) 썸네일을 한 번만 만들어 캐시. 파일은 `QImageReader.setScaledSize` 로 작게 읽음.

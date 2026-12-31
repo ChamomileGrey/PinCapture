@@ -1,4 +1,5 @@
 """History pane (보관함): multi-select copy / save / pin / remove (v0.5.3)."""
+import datetime
 import os
 import pathlib
 
@@ -193,6 +194,28 @@ def test_another_save_folder_shows_its_own_captures(pc, toolbar, tmp_path, monke
     kept = [unsaved, "캡처_20261021_120000.png", "캡처_20261020_120000.png"]
     assert accept(toolbar.cfg["save_dir"]) == kept              # what was taken off the list stays off
     assert accept(str(other)) == ["newer.jpg", unsaved, "older.png"]
+
+
+def test_newest_first_when_the_clock_goes_back(pc, toolbar, monkeypatch):
+    """Summer time ends by showing one hour twice, so the later capture has the earlier time of day."""
+    back = 1793512800.0                                         # 2026-11-01 06:00 UTC, as in New York
+
+    class LocalTime(datetime.datetime):
+        @classmethod
+        def fromtimestamp(cls, seconds):
+            return super().fromtimestamp(seconds - 3600 if seconds >= back else seconds)
+    monkeypatch.setattr(datetime, "datetime", LocalTime)
+    save = pathlib.Path(toolbar.cfg["save_dir"])
+    save.mkdir(parents=True, exist_ok=True)
+    for name, seconds in (("before.png", back - 300), ("after.png", back + 600)):
+        (save / name).touch()
+        os.utime(save / name, (seconds, seconds))
+    toolbar.history = []
+    toolbar._scan_existing_files()
+    assert [pathlib.Path(e.path).name for e in toolbar.history] == ["after.png", "before.png"]
+    toolbar.history = [pc.HistoryEntry(image=_img(4, 4, "red"), when=back)]
+    toolbar._reload_library()
+    assert [e.path and pathlib.Path(e.path).name for e in toolbar.history] == ["after.png", None, "before.png"]
 
 
 def test_a_save_folder_that_cannot_be_opened(pc, toolbar, tmp_path, monkeypatch):

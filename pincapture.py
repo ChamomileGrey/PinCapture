@@ -77,6 +77,7 @@ import argparse
 import datetime
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 IS_WINDOWS = sys.platform == "win32"
@@ -394,7 +395,7 @@ def clean_prefix(text) -> str:
 
 
 def _read_config() -> dict:
-    """설정 파일에 적힌 것. 파일이 없으면 빈 dict 이고, 읽을 수 없으면 OSError 나 ValueError 를 낸다."""
+    """설정 파일에 적힌 것. 파일이 없으면 빈 dict 이고, 읽을 수 없으면 오류를 낸다."""
     if not CONFIG_PATH.is_file():
         return {}
     data = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))   # 메모장으로 고치면 BOM 이 붙을 수 있다
@@ -4752,10 +4753,11 @@ class HistoryEntry:
     THUMB_W = 168
 
     def __init__(self, image: "QImage | None" = None, path: "str | None" = None,
-                 ts: "datetime.datetime | None" = None):
+                 when: "float | None" = None):
         self._image = image
         self.path = path
-        self.ts = ts or datetime.datetime.now()
+        self.when = time.time() if when is None else when       # 순서는 이것으로 정한다
+        self.ts = datetime.datetime.fromtimestamp(self.when)    # 보여 줄 시각. 서머타임이 끝날 때 한 시간 되돌아간다
         self._thumb = None
         self._size = (image.width(), image.height()) if image is not None else None
 
@@ -7011,20 +7013,21 @@ class MainToolbar(QWidget):
                 if f.name.lower().endswith((".png", ".jpg", ".jpeg")):
                     try:
                         if f.is_file():
-                            found.append((datetime.datetime.fromtimestamp(f.stat().st_mtime), f.path))
+                            found.append(HistoryEntry(path=f.path, when=f.stat().st_mtime))
                     except (OSError, OverflowError, ValueError) as e:
                         print(f"[history] 읽을 수 없는 파일은 뺌: {f.name}: {e}")
         except FileNotFoundError:
             pass                                # 아직 저장한 적이 없다
         except Exception as e:                  # 못 쓰는 경로는 ValueError 다. 켤 때도 부르니 여기서 막는다
             print(f"[history] 기존 파일 스캔 실패: {e}")
-        self.history += [HistoryEntry(path=path, ts=when) for when, path in sorted(found, reverse=True)[:60]]
+        found.sort(key=lambda e: (e.when, e.path), reverse=True)
+        self.history += found[:60]
 
     def _reload_library(self):
         """저장 폴더가 바뀌면 새 폴더의 캡처를 보여 준다. 저장하지 않은 캡처는 여기밖에 없으니 남긴다."""
         self.history = [e for e in self.history if not e.path]
         self._scan_existing_files()
-        self.history.sort(key=lambda e: e.ts, reverse=True)
+        self.history.sort(key=lambda e: e.when, reverse=True)
         self.populate()
 
     def _release_saved_images(self):
@@ -7380,7 +7383,6 @@ def run_selftest() -> int:
 def _send_quit_to_running() -> int:
     """--quit: 실행 중인 핀캡처에 종료를 요청하고 실제로 끝날 때까지 최대 10초 기다린다.
     설치/제거 프로그램이 파일을 바꾸기 전에 호출한다. 실행 중이 아니면 바로 0."""
-    import time
     sock = QLocalSocket()
     sock.connectToServer(SINGLETON_NAME)
     if not sock.waitForConnected(1000):
