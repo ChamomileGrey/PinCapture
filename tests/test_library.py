@@ -149,7 +149,7 @@ def _answer(*answers):
     """Type each answer into the next dialog that asks for a name, and press Enter. None presses Esc.
 
     Returns the names that the dialogs opened with. They are selected, so that typing replaces them.
-    A dialog too many is closed, and is in that list as well."""
+    A dialog too many is emptied and closed, and is in that list as well."""
     asked = []
 
     def next_dialog():
@@ -160,6 +160,8 @@ def _answer(*answers):
         field = dialog.findChild(QLineEdit)
         asked.append(field and field.text())
         answer = answers[len(asked) - 1] if field and len(asked) <= len(answers) else None
+        if field and len(asked) > len(answers):
+            field.clear()                                            # or it would be asked forever, if Esc did not work
         if answer is None:
             QTest.keyClick(dialog, Qt.Key.Key_Escape)
             return
