@@ -114,7 +114,7 @@ flowchart LR
 
 - `_make_pixmap(size, draw_fn, color)`: 2배 해상도 투명 pixmap 에 `_draw_*` 를 호출.
 - `_draw_region`, `_draw_window`, `_draw_full`, `_draw_pin`, `_draw_gear`, `_draw_close`, `_draw_list`: 24px 기준 선화.
-- `make_icon(kind, color, size)`: `kind` 문자열 → `_draw_*` 사전. 새 아이콘은 함수 하나 + 사전 항목 하나.
+- `make_icon(kind, color, size)`: `kind` 문자열 → `_draw_*` 사전. 새 아이콘은 함수 하나 + 사전 항목 하나. 24칸 기준으로 그리고, 16으로 보일 단추에도 24로 그린 것을 줄여 쓴다(16으로 그리면 선이 뭉개진다).
 - `make_app_icon(size)`: 파란 둥근 사각형 + 흰 핀. 64px 좌표로 그리고 배율 조정. `installer/build.py` 가 이 함수로 16~256px `.ico` 를 만들므로 바꾸면 EXE 아이콘도 바뀜.
 
 ---

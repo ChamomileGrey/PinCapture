@@ -947,6 +947,7 @@ def _draw_width_thick(p: QPainter, s: int, c: QColor):
 
 
 def make_icon(kind: str, color: str = TEXT, size: int = 24) -> QIcon:
+    """그림은 24칸에 맞춰 그렸다. 16으로 그리면 선이 뭉개지거나 잘리니, 작게 쓸 때도 24로 그린 것을 줄여 쓴다."""
     fn = {
         "region": _draw_region, "window": _draw_window, "full": _draw_full,
         "pin": _draw_pin, "gear": _draw_gear, "close": _draw_close,
@@ -5644,7 +5645,7 @@ class AboutDialog(ScrollDialog):
 
         head = QHBoxLayout()
         icon = QLabel()
-        icon.setPixmap(make_app_icon(48).pixmap(48, 48))
+        icon.setPixmap(make_app_icon(256).pixmap(48, 48))     # 배율이 200%여도 흐려지지 않게
         head.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
         titles = QVBoxLayout()
         name = QLabel(f"{APP_NAME}  {APP_VERSION}")
@@ -6097,7 +6098,7 @@ class MainToolbar(QWidget):
         head = QHBoxLayout()
         head.setSpacing(8)
         mark = QLabel()
-        mark.setPixmap(make_app_icon(24).pixmap(24, 24))
+        mark.setPixmap(make_app_icon().pixmap(24, 24))
         mark.setFixedSize(24, 24)
         head.addWidget(mark, alignment=Qt.AlignmentFlag.AlignVCenter)
         title = QLabel(APP_NAME)
@@ -6246,7 +6247,7 @@ class MainToolbar(QWidget):
     def _header_btn(self, kind: str, text: str, tip: str, slot) -> QToolButton:
         b = QToolButton()
         b.setObjectName("headerBtn")
-        b.setIcon(make_icon(kind, TEXT, 16))
+        b.setIcon(make_icon(kind))
         b.setIconSize(QSize(16, 16))
         b.setText(text)
         b.setToolTip(tip)
@@ -6265,7 +6266,7 @@ class MainToolbar(QWidget):
         return sep
 
     def _action_btn(self, kind: str, text: str, tip: str) -> QPushButton:
-        b = QPushButton(make_icon(kind, TEXT, 16), text)
+        b = QPushButton(make_icon(kind), text)
         b.setObjectName("actionBtn")
         b.setIconSize(QSize(16, 16))
         b.setFixedHeight(32)

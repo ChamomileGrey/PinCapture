@@ -116,6 +116,17 @@ def test_icons_are_drawn_for_hidpi(pc):
     assert normal != disabled
 
 
+def test_the_drawings_on_the_small_buttons_are_neither_cut_nor_tiny(toolbar):
+    for b in (toolbar.btn_help, toolbar.btn_about, toolbar.btn_settings,
+              toolbar.b_copy, toolbar.b_save, toolbar.b_pin_sel, toolbar.b_folder, toolbar.b_remove):
+        image = b.icon().pixmap(b.iconSize()).toImage()
+        n = image.width()
+        dots = [(x, y) for x in range(n) for y in range(n) if image.pixelColor(x, y).alpha() > 60]
+        (left, top), (right, bottom) = [[f(d[i] for d in dots) for i in (0, 1)] for f in (min, max)]
+        assert min(left, top) > 0 and max(right, bottom) < n - 1, f"{b.text()} is cut at the edge"
+        assert max(right - left, bottom - top) >= n * 0.55, f"{b.text()} is tiny"
+
+
 def test_pin_tools_need_a_capture_or_a_pin(pc, toolbar):
     # Both stay clickable so a missing target still shows a toast.
     assert toolbar.btn_markup.isEnabled() is True
